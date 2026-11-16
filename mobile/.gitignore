@@ -12,5 +12,6 @@ android/.gradle/
 android/app/build/
 android/build/
 *.apk
+!ChickenStall.apk
 
 

@@ -37,4 +37,5 @@ web-build/
 server/backups/*.json
 server/data/saas_db.json
 *.apk
+!mobile/ChickenStall.apk
 
