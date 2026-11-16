@@ -27,3 +27,14 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Expo
+.expo/
+.expo-shared/
+web-build/
+
+# Backups & Local Test Databases
+server/backups/*.json
+server/data/saas_db.json
+*.apk
+

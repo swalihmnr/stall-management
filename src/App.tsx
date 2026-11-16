@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { useStore } from "./hooks/useStore";
 import { useTheme } from "./hooks/useTheme";
 import { BottomNav } from "./components/BottomNav";
-import { OnboardingAdviceModal } from "./components/OnboardingAdviceModal";
 import { DailySalesBriefingModal } from "./components/DailySalesBriefingModal";
 import { Dashboard } from "./pages/Dashboard";
 import { Sales } from "./pages/Sales";
@@ -10,17 +9,30 @@ import { Expenses } from "./pages/Expenses";
 import { Stock } from "./pages/Stock";
 import { Reports } from "./pages/Reports";
 import { DataManagement } from "./pages/DataManagement";
+import { Subscription } from "./pages/Subscription";
+import { AdminApp } from "./admin/AdminApp";
 import type { Tab } from "./types";
-import { Sun, Moon, RotateCw, Wifi, WifiOff, Download, Share2, X, Plus, Home, Smartphone } from "lucide-react";
+import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home, Shield } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const VALID_TABS: Tab[] = ["dashboard", "sales", "expenses", "stock", "reports", "data"];
+const VALID_TABS: Tab[] = ["dashboard", "sales", "expenses", "stock", "reports", "data", "subscription"];
 
 function App() {
+  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      return (
+        window.location.pathname.startsWith('/admin') ||
+        window.location.search.includes('admin') ||
+        window.location.hash === '#admin'
+      );
+    }
+    return false;
+  });
+
   // Remember and restore the user's active page across page refreshes (e.g. Sales)
   const [activeTab, setActiveTabState] = useState<Tab>(() => {
     if (typeof window !== "undefined") {
@@ -100,10 +112,26 @@ function App() {
       case "expenses": return <Expenses store={store} />;
       case "stock": return <Stock store={store} />;
       case "reports": return <Reports store={store} />;
-      case "data": return <DataManagement store={store} />;
+      case "data": return <DataManagement store={store} onNavigate={setActiveTab} onOpenAdmin={() => setIsAdminMode(true)} />;
+      case "subscription": return <Subscription onOpenAdmin={() => setIsAdminMode(true)} />;
       default: return <Dashboard store={store} onNavigate={setActiveTab} onOpenBriefing={() => setOpenBriefingManual(true)} />;
     }
   };
+
+  if (isAdminMode) {
+    return (
+      <div className={theme === 'dark' ? 'dark' : ''}>
+        <AdminApp
+          onBackToApp={() => {
+            setIsAdminMode(false);
+            if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+              window.history.pushState(null, '', '/');
+            }
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`min-h-screen ${theme === 'dark' ? 'dark bg-slate-950 text-slate-100' : 'light bg-slate-50 text-slate-900'} flex flex-col transition-colors duration-200`}>
@@ -115,10 +143,7 @@ function App() {
         onCloseManual={() => setOpenBriefingManual(false)}
       />
 
-      {/* 2. Onboarding Setup Advice Modal */}
-      <OnboardingAdviceModal store={store} />
-
-      {/* 3. Header with Stall Logo, Name, Theme Toggle & Status */}
+      {/* 2. Header with Stall Logo, Name, Theme Toggle & Status */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 shadow-sm transition-colors">
         <div className="max-w-md mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -130,13 +155,23 @@ function App() {
                 {store.shopName || "Chicken Stall"}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                {store.storageFolderName ? `📁 ${store.storageFolderName}` : "Shop Manager"}
+                Shop Manager
               </p>
             </div>
           </div>
 
-          {/* Right Controls: Theme Toggle, Sync Badge, Connectivity Status */}
+          {/* Right Controls: Theme Toggle & Connectivity Status */}
           <div className="flex items-center gap-2">
+            {/* SaaS Admin Portal Button */}
+            <button
+              onClick={() => setIsAdminMode(true)}
+              aria-label="Open SaaS Admin Dashboard"
+              className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center active:scale-90 transition-transform shadow-sm hover:border-orange-500/50"
+              title="Open SaaS Admin Dashboard"
+            >
+              <Shield size={15} className="text-orange-500" />
+            </button>
+
             {/* Dark / Light Mode Toggle Button */}
             <button
               onClick={toggleTheme}
@@ -146,18 +181,6 @@ function App() {
             >
               {theme === 'dark' ? <Sun size={16} className="text-amber-400" /> : <Moon size={16} className="text-slate-700" />}
             </button>
-
-            {/* Pending Sync Badge */}
-            {store.pendingSyncCount > 0 && (
-              <button
-                onClick={() => store.triggerSync()}
-                title="Tap to sync pending records"
-                className="flex items-center gap-1 bg-amber-500/10 dark:bg-amber-500/20 border border-amber-500/40 text-amber-700 dark:text-amber-300 px-2 py-1 rounded-full text-[11px] font-bold active:scale-95 transition-transform"
-              >
-                <RotateCw size={12} className={store.isSyncing ? "animate-spin" : ""} />
-                <span>{store.pendingSyncCount}</span>
-              </button>
-            )}
 
             {/* Online/Offline Status Indicator */}
             <div
@@ -181,14 +204,6 @@ function App() {
             </div>
           </div>
         </div>
-
-        {/* Sync Status Info Bar */}
-        {store.lastSyncTime && (
-          <div className="max-w-md mx-auto mt-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 px-1">
-            <span>Last synced: {store.lastSyncTime}</span>
-            {store.syncError && <span className="text-amber-600 dark:text-amber-400 truncate max-w-[180px]">{store.syncError}</span>}
-          </div>
-        )}
       </header>
 
       {/* Android/Desktop PWA Install Banner */}

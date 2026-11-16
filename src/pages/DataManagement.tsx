@@ -1,20 +1,28 @@
 import { useRef, useState, useEffect } from "react";
 import type { useStore } from "../hooks/useStore";
-import type { BackupHistoryItem } from "../types";
-import { Settings, Download, Upload, Trash2, FolderPlus, Mail, AlertTriangle, ChevronDown, ChevronRight, Save, Check, Smartphone, Info } from "lucide-react";
+import type { Tab } from "../../shared/src/types";
+import {
+  Settings, Download, Upload, Trash2, AlertTriangle, Save, Check,
+  Mail, Clock, Calendar, RefreshCw, Send, ShieldCheck, History,
+  ChevronDown, ChevronUp, Globe, FileText, CreditCard, Shield, ExternalLink
+} from "lucide-react";
+import type { BackupHistoryItem } from "../../shared/src/types";
 
 type StoreType = ReturnType<typeof useStore>;
-interface Props { store: StoreType; }
+interface Props {
+  store: StoreType;
+  onNavigate?: (tab: Tab) => void;
+  onOpenAdmin?: () => void;
+}
 
 const LOGO_OPTIONS = ['🐓', '🐔', '🍗', '🥩', '🏪', '🏬', '🔪', '🍳'];
 
-export function DataManagement({ store }: Props) {
+export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   const {
-    sales, expenses, stock, settings,
-    shopName, shopLogo, storageFolderName,
+    sales, expenses, stock,
+    shopName, shopLogo,
     exportData, importData, clearAllData,
-    updateBackupSettings, updateShopProfile, pickStorageFolder,
-    triggerSync, isOnline
+    updateShopProfile,
   } = store;
 
   const fileRef = useRef<HTMLInputElement>(null);
@@ -30,75 +38,192 @@ export function DataManagement({ store }: Props) {
   const [logoInput, setLogoInput] = useState(shopLogo);
   const [profileSaveMsg, setProfileSaveMsg] = useState("");
 
-  const [emailInput, setEmailInput] = useState(settings?.backupEmail || "");
-  const [emailEnabled, setEmailEnabled] = useState(settings?.backupEmailEnabled ?? true);
-  const [saveSettingsStatus, setSaveSettingsStatus] = useState("");
-  const [isBackingUpNow, setIsBackingUpNow] = useState(false);
-  const [backupNowResult, setBackupNowResult] = useState<{ type: "success" | "error"; msg: string } | null>(null);
-
-  const [history, setHistory] = useState<BackupHistoryItem[]>([]);
+  // ── Automatic Scheduled Email Backup State ───────────────────────────────
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [backupEmail, setBackupEmail] = useState("");
+  const [backupFreq, setBackupFreq] = useState<'daily' | 'weekly'>('daily');
+  const [backupTime, setBackupTime] = useState("21:00");
+  const [backupDayOfWeek, setBackupDayOfWeek] = useState(0); // 0 = Sunday
+  const [backupTz, setBackupTz] = useState("Asia/Kolkata");
+  const [backupFormat, setBackupFormat] = useState<'json' | 'zip'>('json');
+  const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
+  const [lastBackupStatus, setLastBackupStatus] = useState<string>("idle");
+  const [lastBackupMessage, setLastBackupMessage] = useState<string>("");
+  const [nextScheduledTime, setNextScheduledTime] = useState<string | null>(null);
+  const [backupHistory, setBackupHistory] = useState<BackupHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
 
-  // Detect mobile platform
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
-  const isAndroid = /Android/i.test(ua);
-  const isMobile = isIOS || isAndroid;
+  const [isSavingAutoSettings, setIsSavingAutoSettings] = useState(false);
+  const [isSendingNow, setIsSendingNow] = useState(false);
+  const [isSendingTest, setIsSendingTest] = useState(false);
+  const [autoBackupFeedback, setAutoBackupFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  // Load server email backup settings on mount
+  useEffect(() => {
+    async function loadServerBackupSettings() {
+      try {
+        const res = await fetch('/api/backup/email-settings');
+        if (res.ok) {
+          const data = await res.json();
+          setAutoBackupEnabled(Boolean(data.enabled));
+          setBackupEmail(data.recipientEmail || "");
+          setBackupFreq(data.frequency || "daily");
+          setBackupTime(data.time || "21:00");
+          setBackupDayOfWeek(data.dayOfWeek !== undefined ? data.dayOfWeek : 0);
+          setBackupTz(data.timezone || "Asia/Kolkata");
+          setBackupFormat(data.format || "json");
+          setLastBackupTime(data.lastBackupTime || null);
+          setLastBackupStatus(data.lastBackupStatus || "idle");
+          setLastBackupMessage(data.lastBackupMessage || "");
+          setNextScheduledTime(data.nextScheduledTime || null);
+        }
+      } catch (err) {
+        console.warn('Could not reach backend email backup settings:', err);
+      }
+    }
+
+    async function loadBackupHistory() {
+      try {
+        const res = await fetch('/api/backup/history');
+        if (res.ok) {
+          const data = await res.json();
+          setBackupHistory(data.history || []);
+        }
+      } catch (err) {
+        console.warn('Could not load backup history:', err);
+      }
+    }
+
+    loadServerBackupSettings();
+    loadBackupHistory();
+  }, []);
+
+  const handleSaveAutoBackupSettings = async () => {
+    if (backupEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(backupEmail.trim())) {
+      setAutoBackupFeedback({ type: 'error', msg: 'Please provide a valid recipient email address.' });
+      setTimeout(() => setAutoBackupFeedback(null), 4000);
+      return;
+    }
+
+    setIsSavingAutoSettings(true);
+    try {
+      const res = await fetch('/api/backup/email-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: autoBackupEnabled,
+          recipientEmail: backupEmail.trim(),
+          frequency: backupFreq,
+          time: backupTime,
+          dayOfWeek: backupDayOfWeek,
+          timezone: backupTz,
+          format: backupFormat,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save settings');
+
+      setAutoBackupFeedback({ type: 'success', msg: 'Automatic email backup configuration saved & scheduled!' });
+      if (data.settings?.nextScheduledTime) {
+        setNextScheduledTime(data.settings.nextScheduledTime);
+      }
+    } catch (err: any) {
+      setAutoBackupFeedback({ type: 'error', msg: err.message || 'Error saving backup settings' });
+    } finally {
+      setIsSavingAutoSettings(false);
+      setTimeout(() => setAutoBackupFeedback(null), 4000);
+    }
+  };
+
+  const handleSendTestBackup = async () => {
+    if (!backupEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(backupEmail.trim())) {
+      setAutoBackupFeedback({ type: 'error', msg: 'Please enter a valid recipient email before sending a test.' });
+      setTimeout(() => setAutoBackupFeedback(null), 4000);
+      return;
+    }
+
+    setIsSendingTest(true);
+    try {
+      const res = await fetch('/api/backup/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: backupEmail.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || data.error || 'Failed to send test email');
+
+      setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
+      // Refresh history
+      const histRes = await fetch('/api/backup/history');
+      if (histRes.ok) {
+        const histData = await histRes.json();
+        setBackupHistory(histData.history || []);
+      }
+    } catch (err: any) {
+      setAutoBackupFeedback({ type: 'error', msg: err.message || 'Error sending test email' });
+    } finally {
+      setIsSendingTest(false);
+      setTimeout(() => setAutoBackupFeedback(null), 6000);
+    }
+  };
+
+  const handleSendBackupNow = async () => {
+    setIsSendingNow(true);
+    try {
+      // 1. Offline-first: synchronize latest local records to server first so cloud store is 100% complete
+      try {
+        await fetch('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sales,
+            expenses,
+            stock,
+            queue: [],
+          }),
+        });
+      } catch (syncErr) {
+        console.warn('Sync failed before backup trigger, attempting backup with available store:', syncErr);
+      }
+
+      // 2. Trigger server backup execution and email dispatch
+      const res = await fetch('/api/backup/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || data.error || 'Backup execution failed');
+
+      setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
+      setLastBackupTime(new Date().toISOString());
+      setLastBackupStatus(data.success ? 'success' : 'failed');
+
+      // Refresh history
+      const histRes = await fetch('/api/backup/history');
+      if (histRes.ok) {
+        const histData = await histRes.json();
+        setBackupHistory(histData.history || []);
+      }
+    } catch (err: any) {
+      setAutoBackupFeedback({ type: 'error', msg: err.message || 'Failed to trigger backup' });
+    } finally {
+      setIsSendingNow(false);
+      setTimeout(() => setAutoBackupFeedback(null), 6000);
+    }
+  };
 
   useEffect(() => {
     setNameInput(shopName);
     setLogoInput(shopLogo);
   }, [shopName, shopLogo]);
 
-  useEffect(() => {
-    if (settings?.backupEmail) {
-      setEmailInput(settings.backupEmail);
-      setEmailEnabled(settings.backupEmailEnabled);
-    }
-  }, [settings]);
-
-  const loadBackupHistory = async () => {
-    try {
-      const res = await fetch("/api/backup/history", {
-        headers: { 'x-api-secret': import.meta.env.VITE_API_SECRET || '' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setHistory(data.history || []);
-      }
-    } catch {
-      // offline or server not running
-    }
-  };
-
-  useEffect(() => {
-    if (isOnline) {
-      loadBackupHistory();
-    }
-  }, [isOnline]);
-
   const totalEntries = sales.length + expenses.length + stock.length;
 
   const handleSaveShopProfile = async () => {
-    await updateShopProfile(nameInput.trim() || 'Chicken Stall', logoInput, storageFolderName);
+    await updateShopProfile(nameInput.trim() || 'Chicken Stall', logoInput);
     setProfileSaveMsg("Shop profile saved!");
     setTimeout(() => setProfileSaveMsg(""), 3000);
-  };
-
-  const handlePickFolder = async () => {
-    if (isMobile) {
-      // On mobile, folder picker doesn't exist — show export guidance instead
-      setProfileSaveMsg(isIOS
-        ? 'On iPhone/iPad: use Export Backup below to save JSON to Files app.'
-        : 'On Android: use Export Backup below to save JSON to Downloads.');
-      setTimeout(() => setProfileSaveMsg(""), 5000);
-      return;
-    }
-    const res = await pickStorageFolder();
-    if (res.success) {
-      setProfileSaveMsg(`Folder updated: ${res.folderName}`);
-      setTimeout(() => setProfileSaveMsg(""), 3000);
-    }
   };
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -134,50 +259,12 @@ export function DataManagement({ store }: Props) {
       setImportMsg(`Restored ${result.salesCount} sales, ${result.expensesCount} expenses, and ${result.stockCount} stock records.`);
       setPendingImportFile(null);
       setPendingCounts(null);
-      triggerSync();
     } catch (err: any) {
       setImportStatus("error");
       setImportMsg(err instanceof Error ? err.message : "Import failed");
       setPendingImportFile(null);
     }
     setTimeout(() => setImportStatus(""), 4000);
-  };
-
-  const handleSaveEmailSettings = async () => {
-    await updateBackupSettings(emailInput.trim(), emailEnabled);
-    setSaveSettingsStatus("Settings saved successfully!");
-    setTimeout(() => setSaveSettingsStatus(""), 3000);
-  };
-
-  const handleBackupNow = async () => {
-    setIsBackingUpNow(true);
-    setBackupNowResult(null);
-
-    await triggerSync();
-
-    try {
-      const res = await fetch("/api/backup/trigger", {
-        method: "POST",
-        headers: { 'x-api-secret': import.meta.env.VITE_API_SECRET || '' },
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setBackupNowResult({ type: "success", msg: data.message || "Backup completed successfully!" });
-        loadBackupHistory();
-      } else {
-        setBackupNowResult({
-          type: "error",
-          msg: data.message || "Backup failed on server. Local data remains safe.",
-        });
-      }
-    } catch {
-      setBackupNowResult({
-        type: "error",
-        msg: "Could not connect to backup service. Ensure backend server is running.",
-      });
-    } finally {
-      setIsBackingUpNow(false);
-    }
   };
 
   const handleExecuteClearAll = async () => {
@@ -204,11 +291,54 @@ export function DataManagement({ store }: Props) {
             <Settings size={20} className="text-orange-500" />
             <span>Settings & Data</span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Configure shop profile, backups & storage</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Configure shop profile and backups</p>
         </div>
       </div>
 
-      {/* 1. Shop Identity & Device Folder Setup */}
+      {/* SaaS Subscription & Admin Portal */}
+      <div className="card space-y-3 bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-transparent border-orange-300 dark:border-orange-500/30 p-4 rounded-2xl">
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-orange-600 text-white rounded-xl shadow-sm">
+              <CreditCard size={18} />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Subscription & SaaS Plans</h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Manage your business tier, billing, and device entitlements</p>
+            </div>
+          </div>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700/50">
+            Offline Ready
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('subscription')}
+              className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold rounded-xl shadow-sm active:scale-95 transition"
+            >
+              <CreditCard size={14} />
+              <span>View Subscription</span>
+            </button>
+          )}
+
+          {onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold rounded-xl shadow-sm active:scale-95 transition"
+            >
+              <Shield size={14} className="text-amber-400" />
+              <span>Admin Portal</span>
+              <ExternalLink size={12} className="opacity-70" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 1. Shop Identity */}
       <div className="card space-y-3.5 border-orange-200 dark:border-orange-500/20">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -216,8 +346,8 @@ export function DataManagement({ store }: Props) {
               {logoInput}
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">Shop Identity & Storage</h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Stall name, emblem & backup location</p>
+              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">Shop Identity</h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Stall name and emblem</p>
             </div>
           </div>
         </div>
@@ -254,46 +384,6 @@ export function DataManagement({ store }: Props) {
             </div>
           </div>
 
-          <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/60 rounded-xl p-3 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1.5">
-                {isMobile ? <Smartphone size={13} /> : null}
-                Device Storage
-              </span>
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">● Local-First</span>
-            </div>
-
-            {isMobile ? (
-              <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-500/30 rounded-lg p-2.5 space-y-1">
-                <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
-                  <Info size={13} />
-                  <span className="text-[11px] font-bold">
-                    {isIOS ? 'iPhone / iPad Storage' : 'Android Storage'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-blue-600 dark:text-blue-400 leading-relaxed">
-                  {isIOS
-                    ? 'Your data is safely stored in Safari\'s IndexedDB (browser app storage). Folder picking is not available on iOS — use Export Backup below to save a JSON file to your Files app.'
-                    : 'Your data is safely stored in Chrome\'s IndexedDB (browser app storage). Use Export Backup below to save a JSON file to your Downloads folder.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {storageFolderName ? `Selected Folder: ${storageFolderName}` : "No device folder selected yet"}
-                </p>
-                <button
-                  type="button"
-                  onClick={handlePickFolder}
-                  className="btn-secondary w-full text-xs py-2 flex items-center justify-center gap-1.5"
-                >
-                  <FolderPlus size={15} />
-                  <span>{storageFolderName ? "Change Device Folder" : "Select Device Storage Folder"}</span>
-                </button>
-              </>
-            )}
-          </div>
-
           <div className="flex items-center justify-between pt-1">
             <button
               onClick={handleSaveShopProfile}
@@ -312,7 +402,7 @@ export function DataManagement({ store }: Props) {
       {/* 2. Storage Summary */}
       <div className="card space-y-3">
         <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-          IndexedDB Local Storage Summary
+          Browser Local Storage Summary (IndexedDB)
         </h2>
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-center">
@@ -329,157 +419,36 @@ export function DataManagement({ store }: Props) {
           </div>
         </div>
         <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 px-1 pt-1">
-          <span>{totalEntries} records saved locally</span>
-          <span className="text-emerald-600 dark:text-emerald-400 font-bold">● Offline Active</span>
+          <span>{totalEntries} records stored securely in your browser</span>
+          <span className="text-emerald-600 dark:text-emerald-400 font-bold">● Active</span>
         </div>
       </div>
 
-      {/* 3. Automatic Daily Cloud Backup & Email */}
-      <div className="card space-y-3.5 border-orange-200 dark:border-orange-500/20">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="p-1.5 rounded-xl bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400">
-              <Mail size={18} />
-            </span>
-            <div>
-              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">Daily Cloud & Email Backup</h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Automated daily at 9:00 PM (Asia/Kolkata)</p>
-            </div>
-          </div>
-          <span className="text-xs px-2 py-0.5 rounded bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400 font-bold border border-orange-300 dark:border-orange-500/30">
-            21:00 Daily
-          </span>
-        </div>
-
-        <div className="space-y-2 pt-1">
-          <label className="label mb-0">Owner Email Address</label>
-          <input
-            type="email"
-            value={emailInput}
-            onChange={(e) => setEmailInput(e.target.value)}
-            placeholder="shopowner@gmail.com"
-            className="input text-sm"
-          />
-
-          <div className="flex items-center justify-between pt-1">
-            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={emailEnabled}
-                onChange={(e) => setEmailEnabled(e.target.checked)}
-                className="w-4 h-4 rounded text-orange-500 focus:ring-0 bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-700"
-              />
-              <span>Enable 9:00 PM daily backup</span>
-            </label>
-
-            <button
-              onClick={handleSaveEmailSettings}
-              className="btn-secondary text-xs py-1.5 px-3 min-h-[34px]"
-            >
-              Save Email
-            </button>
-          </div>
-
-          {saveSettingsStatus && (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">✓ {saveSettingsStatus}</p>
-          )}
-        </div>
-
-        <div className="pt-2 border-t border-slate-200 dark:border-slate-700/50 flex flex-col gap-2">
-          <button
-            onClick={handleBackupNow}
-            disabled={isBackingUpNow}
-            className="btn-primary text-sm py-2.5"
-          >
-            <Upload size={16} />
-            <span>{isBackingUpNow ? "Sending Backup..." : "Backup Now (Manual Run)"}</span>
-          </button>
-
-          {backupNowResult && (
-            <div
-              className={`p-2.5 rounded-xl text-xs font-medium ${
-                backupNowResult.type === "success"
-                  ? "bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
-                  : "bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300"
-              }`}
-            >
-              {backupNowResult.type === "success" ? "✓ " : "✗ "}
-              {backupNowResult.msg}
-            </div>
-          )}
-
-          {/* Backup History Toggle */}
-          <div className="pt-1">
-            <button
-              onClick={() => {
-                setShowHistory(!showHistory);
-                if (!showHistory) loadBackupHistory();
-              }}
-              className="text-xs text-orange-600 dark:text-orange-400 hover:underline flex items-center gap-1 font-bold"
-            >
-              {showHistory ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <span>{showHistory ? "Hide Backup History" : "View Backup History & Logs"}</span>
-            </button>
-
-            {showHistory && (
-              <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {history.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">No backup runs recorded yet.</p>
-                ) : (
-                  history.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-slate-50 dark:bg-slate-900/80 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/60 text-[11px] space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-700 dark:text-slate-300">
-                          {new Date(item.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-bold ${
-                            item.status === "success"
-                              ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
-                              : "bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400"
-                          }`}
-                        >
-                          {item.status} ({item.type})
-                        </span>
-                      </div>
-                      <p className="text-slate-500 dark:text-slate-400">{item.message}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 4. Manual JSON Export & Restore */}
+      {/* 3. Manual JSON Export & Restore */}
       <div className="card space-y-3">
         <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
           <Download size={14} />
-          <span>Offline File Backup & Restore</span>
+          <span>Backup & Restore (JSON)</span>
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Export full JSON backup to device storage or restore records safely.
+          Download a complete backup JSON file to your device or restore previous records.
         </p>
 
         <button
           id="export-btn"
           onClick={exportData}
-          className="btn-secondary w-full text-xs py-2.5"
+          className="btn-secondary w-full text-xs py-2.5 flex items-center justify-center gap-2"
           disabled={totalEntries === 0}
         >
           <Download size={15} />
-          <span>Export Local Backup (JSON)</span>
+          <span>Export Backup File (JSON)</span>
         </button>
 
         <div>
           <button
             id="import-btn"
             onClick={() => fileRef.current?.click()}
-            className="btn-secondary w-full text-xs py-2.5"
+            className="btn-secondary w-full text-xs py-2.5 flex items-center justify-center gap-2"
           >
             <Upload size={15} />
             <span>Restore from Backup JSON</span>
@@ -548,13 +517,298 @@ export function DataManagement({ store }: Props) {
         </div>
       )}
 
-      {/* 5. Danger Zone — Clean Dedicated Delete / Bin Section in Settings */}
+      {/* 4. Automatic Scheduled Email Backup */}
+      <div className="card space-y-4 border-blue-200 dark:border-blue-900/40">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="p-2 bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 rounded-xl">
+              <Mail size={18} />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Automatic Scheduled Email Backup
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Automatically archive business data to your inbox
+              </p>
+            </div>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoBackupEnabled}
+              onChange={(e) => setAutoBackupEnabled(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-blue-600"></div>
+          </label>
+        </div>
+
+        {autoBackupFeedback && (
+          <div
+            className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2 animate-in fade-in ${
+              autoBackupFeedback.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800'
+            }`}
+          >
+            {autoBackupFeedback.type === 'success' ? <Check size={15} /> : <AlertTriangle size={15} />}
+            <span>{autoBackupFeedback.msg}</span>
+          </div>
+        )}
+
+        <div className="space-y-3 pt-1">
+          {/* Recipient Email */}
+          <div>
+            <label className="label mb-1 flex items-center gap-1.5">
+              <Mail size={13} className="text-slate-400" />
+              <span>Recipient Email Address</span>
+            </label>
+            <input
+              type="email"
+              value={backupEmail}
+              onChange={(e) => setBackupEmail(e.target.value)}
+              placeholder="e.g. owner@chickenstall.com"
+              className="input text-sm"
+            />
+          </div>
+
+          {/* Schedule Controls Grid */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label mb-1 flex items-center gap-1.5">
+                <Calendar size={13} className="text-slate-400" />
+                <span>Frequency</span>
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBackupFreq('daily')}
+                  className={`text-xs py-2 px-3 rounded-xl font-bold transition border ${
+                    backupFreq === 'daily'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  Daily
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBackupFreq('weekly')}
+                  className={`text-xs py-2 px-3 rounded-xl font-bold transition border ${
+                    backupFreq === 'weekly'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  Weekly
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="label mb-1 flex items-center gap-1.5">
+                <Clock size={13} className="text-slate-400" />
+                <span>Backup Time (24h)</span>
+              </label>
+              <input
+                type="time"
+                value={backupTime}
+                onChange={(e) => setBackupTime(e.target.value)}
+                className="input text-sm py-1.5"
+              />
+            </div>
+          </div>
+
+          {backupFreq === 'weekly' && (
+            <div>
+              <label className="label mb-1">Day of Week</label>
+              <select
+                value={backupDayOfWeek}
+                onChange={(e) => setBackupDayOfWeek(parseInt(e.target.value, 10))}
+                className="input text-sm py-1.5"
+              >
+                <option value={0}>Sunday</option>
+                <option value={1}>Monday</option>
+                <option value={2}>Tuesday</option>
+                <option value={3}>Wednesday</option>
+                <option value={4}>Thursday</option>
+                <option value={5}>Friday</option>
+                <option value={6}>Saturday</option>
+              </select>
+            </div>
+          )}
+
+          {/* Timezone and Format Indicators */}
+          <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/60 p-2 rounded-xl border border-slate-200 dark:border-slate-700/60">
+              <Globe size={13} className="text-slate-400" />
+              <span>Timezone: <strong>{backupTz}</strong></span>
+            </div>
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/60 p-2 rounded-xl border border-slate-200 dark:border-slate-700/60">
+              <FileText size={13} className="text-slate-400" />
+              <span>Format: <strong>{backupFormat.toUpperCase()}</strong></span>
+            </div>
+          </div>
+
+          {/* Next / Last Run Status Banner */}
+          <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl border border-slate-200 dark:border-slate-700/60 text-xs space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500 dark:text-slate-400">Next Scheduled:</span>
+              <span className="font-bold text-blue-600 dark:text-blue-400">
+                {autoBackupEnabled && nextScheduledTime
+                  ? new Date(nextScheduledTime).toLocaleString(undefined, {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
+                  : 'Disabled'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500 dark:text-slate-400">Last Execution:</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {lastBackupTime
+                    ? `${new Date(lastBackupTime).toLocaleDateString()} ${new Date(lastBackupTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Never'}
+                </span>
+                {lastBackupStatus !== 'idle' && (
+                  <span
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                      lastBackupStatus === 'success'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                    }`}
+                  >
+                    {lastBackupStatus}
+                  </span>
+                )}
+              </div>
+            </div>
+            {lastBackupMessage && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 italic pt-0.5 border-t border-slate-200 dark:border-slate-700/40">
+                {lastBackupMessage}
+              </p>
+            )}
+          </div>
+
+          {/* Action Buttons */}
+          <div className="space-y-2 pt-1">
+            <button
+              onClick={handleSaveAutoBackupSettings}
+              disabled={isSavingAutoSettings}
+              className="btn-primary w-full text-xs py-2.5 flex items-center justify-center gap-2"
+            >
+              {isSavingAutoSettings ? (
+                <RefreshCw size={14} className="animate-spin" />
+              ) : (
+                <Save size={14} />
+              )}
+              <span>Save Backup Schedule</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={handleSendTestBackup}
+                disabled={isSendingTest || !backupEmail}
+                className="btn-secondary text-xs py-2 flex items-center justify-center gap-1.5"
+                title="Send a sample email to verify SMTP configuration"
+              >
+                {isSendingTest ? (
+                  <RefreshCw size={13} className="animate-spin" />
+                ) : (
+                  <ShieldCheck size={13} className="text-blue-500" />
+                )}
+                <span>Send Test Email</span>
+              </button>
+
+              <button
+                onClick={handleSendBackupNow}
+                disabled={isSendingNow}
+                className="btn-secondary text-xs py-2 flex items-center justify-center gap-1.5"
+                title="Synchronize latest records and dispatch backup email immediately"
+              >
+                {isSendingNow ? (
+                  <RefreshCw size={13} className="animate-spin" />
+                ) : (
+                  <Send size={13} className="text-emerald-500" />
+                )}
+                <span>Send Backup Now</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Backup History Accordion */}
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setShowHistory(!showHistory)}
+              className="w-full flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 py-1"
+            >
+              <div className="flex items-center gap-1.5">
+                <History size={14} className="text-slate-400" />
+                <span>Backup History & Audit Log ({backupHistory.length})</span>
+              </div>
+              {showHistory ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            {showHistory && (
+              <div className="mt-2 space-y-2 animate-in fade-in max-h-60 overflow-y-auto pr-1">
+                {backupHistory.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 text-center py-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
+                    No backup records logged yet.
+                  </p>
+                ) : (
+                  backupHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-800/40 text-[11px] space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          {new Date(item.timestamp).toLocaleString(undefined, {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
+                        </span>
+                        <span
+                          className={`font-bold px-1.5 py-0.5 rounded text-[10px] uppercase ${
+                            item.status === 'success'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                        <span>Recipient: {item.recipient}</span>
+                        <span className="capitalize">{item.type}</span>
+                      </div>
+                      {item.fileSize && (
+                        <div className="text-slate-400 dark:text-slate-500">
+                          Size: {item.fileSize} • Sales: {item.recordCount.sales}, Exp: {item.recordCount.expenses}, Stk: {item.recordCount.stock}
+                        </div>
+                      )}
+                      <p className="text-slate-600 dark:text-slate-300 pt-0.5 border-t border-slate-200 dark:border-slate-700/40 mt-1">
+                        {item.message}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 5. Danger Zone — Clear All Data */}
       <div className="card space-y-3.5 border-red-200 dark:border-red-900/40 bg-red-50/30 dark:bg-red-950/10">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
             <Trash2 size={18} />
             <h2 className="text-xs font-bold uppercase tracking-wider">
-              Delete All Data (Trash Bin)
+              Delete All Data (Reset)
             </h2>
           </div>
           <span className="text-[10px] bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-400 font-bold px-2 py-0.5 rounded-full border border-red-200 dark:border-red-900/50">
@@ -563,7 +817,7 @@ export function DataManagement({ store }: Props) {
         </div>
 
         <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-          One-click bin to permanently wipe all stored sales, expenses, and stock records from your device.
+          Permanently wipe all stored sales, expenses, and stock records from this browser.
         </p>
 
         {!showConfirmClear ? (

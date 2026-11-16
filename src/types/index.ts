@@ -17,8 +17,16 @@ export interface Expense {
   date: string;
   description: string;
   amount: number;
+  category?: string;
   createdAt: number;
   synced?: boolean;
+}
+
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isDefault?: boolean;
 }
 
 export interface StockEntry {
@@ -77,4 +85,4 @@ export interface AppData {
   lastUpdated: number;
 }
 
-export type Tab = 'dashboard' | 'sales' | 'expenses' | 'stock' | 'reports' | 'data';
+export type Tab = 'dashboard' | 'sales' | 'expenses' | 'stock' | 'reports' | 'data' | 'subscription';

@@ -39,9 +39,38 @@
       "date": "2026-10-30",
       "createdAt": 1793364448699,
       "synced": false
+    },
+    "sale_sch_1": {
+      "id": "sale_sch_1",
+      "date": "2026-11-15",
+      "weightKg": 2.2,
+      "pieces": 1,
+      "pricePerKg": 220,
+      "totalAmount": 484,
+      "paymentMethod": "cash",
+      "createdAt": 1794765233215
+    },
+    "sale_sch_2": {
+      "id": "sale_sch_2",
+      "date": "2026-11-15",
+      "weightKg": 1.5,
+      "pieces": 1,
+      "pricePerKg": 220,
+      "totalAmount": 330,
+      "paymentMethod": "upi",
+      "createdAt": 1794765233215
     }
   },
-  "expenses": {},
+  "expenses": {
+    "exp_sch_1": {
+      "id": "exp_sch_1",
+      "date": "2026-11-15",
+      "amount": 200,
+      "category": "Feed / Grain",
+      "description": "Organic broiler feed",
+      "createdAt": 1794765233215
+    }
+  },
   "stock": {
     "1793361139213_sd5tgq": {
       "date": "2026-10-30",
@@ -53,13 +82,31 @@
       "id": "1793361139213_sd5tgq",
       "createdAt": 1793361139213,
       "synced": false
+    },
+    "stock_2026-11-15": {
+      "id": "stock_2026-11-15",
+      "date": "2026-11-15",
+      "openingWeightKg": 120,
+      "openingBirds": 60,
+      "purchasedWeightKg": 40,
+      "purchasedBirds": 20,
+      "chickenRate": 220,
+      "closingWeightKg": 156.3,
+      "closingBirds": 78,
+      "createdAt": 1794765233215
     }
   },
   "settings": {
-    "backupEmail": "stallowner@example.com",
+    "backupEmail": "swalimohd048@gmail.com",
     "backupEmailEnabled": true,
-    "lastBackupTime": "2026-10-30T15:30:00.600Z",
-    "lastBackupStatus": "success"
+    "lastBackupTime": "2026-11-16T15:30:00.751Z",
+    "lastBackupStatus": "success",
+    "backupFrequency": "daily",
+    "backupTime": "21:00",
+    "backupTimezone": "Asia/Kolkata",
+    "backupFormat": "json",
+    "lastBackupMessage": "Complete JSON archive (chicken_stall_backup_2026-11-16.json, 2.6 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to swalimohd048@gmail.com.",
+    "backupDayOfWeek": 0
   },
   "backupHistory": [
     {
@@ -87,6 +134,104 @@
         "stock": 1
       },
       "message": "Complete JSON archive (chicken_stall_backup_2026-10-30.json) generated and saved on server. Configure SMTP in server/.env to dispatch live emails."
+    },
+    {
+      "id": "bk_1794765202291",
+      "timestamp": "2026-11-15T17:53:22.290Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "2.6 KB",
+      "recordCount": {
+        "sales": 6,
+        "expenses": 1,
+        "stock": 2
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-11-15.json, 2.6 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1794765202294",
+      "timestamp": "2026-11-15T17:53:22.294Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1794765202294.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1794765233220",
+      "timestamp": "2026-11-15T17:53:53.219Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "2.6 KB",
+      "recordCount": {
+        "sales": 6,
+        "expenses": 1,
+        "stock": 2
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-11-15.json, 2.6 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1794765233223",
+      "timestamp": "2026-11-15T17:53:53.223Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1794765233223.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1794836010025",
+      "timestamp": "2026-11-16T13:33:30.024Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "2.6 KB",
+      "recordCount": {
+        "sales": 6,
+        "expenses": 1,
+        "stock": 2
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-11-16.json, 2.6 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to swalimohd048@gmail.com."
+    },
+    {
+      "id": "bk_1794836027532",
+      "timestamp": "2026-11-16T13:33:47.531Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1794836027531.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to swalimohd048@gmail.com."
+    },
+    {
+      "id": "bk_1794843000755",
+      "timestamp": "2026-11-16T15:30:00.751Z",
+      "status": "success",
+      "type": "scheduled",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "2.6 KB",
+      "recordCount": {
+        "sales": 6,
+        "expenses": 1,
+        "stock": 2
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-11-16.json, 2.6 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to swalimohd048@gmail.com."
     }
   ]
 }
