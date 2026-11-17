@@ -208,3 +208,177 @@ export async function recordManualPayment({
   return payment;
 }
 
+
+/**
+ * Customer submits a payment for admin review.
+ * Does NOT activate subscription.
+ */
+export async function submitCustomerPayment({
+  customer,
+  planId,
+  billingInterval = 'monthly',
+  transactionReference,
+  proofNote = '',
+  paymentMethod = 'upi_manual',
+}) {
+  if (!transactionReference || transactionReference.trim().length < 3) {
+    throw new Error('Transaction reference is required (minimum 3 characters)');
+  }
+
+  // Check for existing pending/submitted payment for this customer
+  const existingPayments = await PaymentModel.find({ customerId: customer.id });
+  const hasPending = existingPayments.some(p =>
+    p.status === 'submitted' || p.status === 'under_review'
+  );
+  if (hasPending) {
+    throw new Error('You already have a payment under review. Please wait for admin approval.');
+  }
+
+  const plan = await PlanModel.findById(planId);
+  if (!plan) throw new Error('Selected plan does not exist');
+
+  const basePrice = billingInterval === 'yearly' ? plan.yearlyPrice : plan.monthlyPrice;
+  const receiptNumber = `SUB-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+  const payment = await PaymentModel.insertOne({
+    customerId: customer.id,
+    customerEmail: customer.email,
+    customerName: customer.name,
+    subscriptionId: customer.subscriptionId || '',
+    planId: plan.id,
+    planName: plan.name,
+    amount: basePrice,
+    currency: 'INR',
+    paymentMethod,
+    status: 'submitted',
+    transactionReference: transactionReference.trim(),
+    receiptNumber,
+    recordedBy: 'customer',
+    proofNote: proofNote || null,
+    createdAt: new Date().toISOString(),
+  });
+
+  // Update subscription status to payment_submitted
+  if (customer.subscriptionId) {
+    await SubscriptionModel.updateById(customer.subscriptionId, {
+      status: 'payment_submitted',
+      pendingPlanId: plan.id,
+      pendingBillingInterval: billingInterval,
+    });
+  }
+
+  return {
+    success: true,
+    paymentId: payment.id,
+    receiptNumber: payment.receiptNumber,
+    message: 'Payment submitted for admin review. You will be notified when approved.',
+    status: 'submitted',
+  };
+}
+
+/**
+ * Admin approves a submitted payment and activates the subscription.
+ */
+export async function approvePayment(paymentId, adminId, adminName) {
+  const payment = await PaymentModel.findById(paymentId);
+  if (!payment) throw new Error('Payment not found');
+
+  if (payment.status !== 'submitted' && payment.status !== 'under_review') {
+    throw new Error(`Cannot approve payment with status: ${payment.status}`);
+  }
+
+  // Prevent customer from approving their own payment (paranoia check — backend enforces admin role)
+  if (!adminId) throw new Error('Admin authentication required');
+
+  const reviewedAt = new Date().toISOString();
+
+  // Update payment to approved
+  await PaymentModel.updateById(paymentId, {
+    status: 'approved',
+    reviewedByAdminId: adminId,
+    reviewedByAdminName: adminName,
+    reviewedAt,
+  });
+
+  // Activate subscription
+  let subId = payment.subscriptionId;
+  if (!subId) {
+    const cust = await CustomerModel.findById(payment.customerId);
+    subId = cust?.subscriptionId;
+  }
+  if (!subId) {
+    const sub = await SubscriptionModel.findOne({ customerId: payment.customerId });
+    subId = sub?.id;
+  }
+
+  if (subId) {
+    const sub = await SubscriptionModel.findById(subId);
+    if (sub) {
+      const planId = sub.pendingPlanId || payment.planId;
+      const billingInterval = sub.pendingBillingInterval || 'monthly';
+      await changeSubscriptionPlan(subId, planId, billingInterval, { id: adminId, name: adminName, role: 'admin' });
+    }
+  }
+
+  // Audit log
+  await logAdminAction({
+    adminId,
+    adminName,
+    adminRole: 'admin',
+    action: 'PAYMENT_APPROVED',
+    targetType: 'payment',
+    targetId: paymentId,
+    targetLabel: `${payment.customerName} — ₹${payment.amount} (${payment.planName})`,
+    details: { paymentId, customerId: payment.customerId, planId: payment.planId, amount: payment.amount },
+  });
+
+  return { success: true, message: 'Payment approved and subscription activated.' };
+}
+
+/**
+ * Admin rejects a submitted payment with a mandatory reason.
+ */
+export async function rejectPayment(paymentId, adminId, adminName, rejectionReason) {
+  if (!rejectionReason || rejectionReason.trim().length < 5) {
+    throw new Error('Rejection reason is required (minimum 5 characters)');
+  }
+
+  const payment = await PaymentModel.findById(paymentId);
+  if (!payment) throw new Error('Payment not found');
+
+  if (payment.status !== 'submitted' && payment.status !== 'under_review') {
+    throw new Error(`Cannot reject payment with status: ${payment.status}`);
+  }
+
+  const reviewedAt = new Date().toISOString();
+
+  await PaymentModel.updateById(paymentId, {
+    status: 'rejected',
+    rejectionReason: rejectionReason.trim(),
+    reviewedByAdminId: adminId,
+    reviewedByAdminName: adminName,
+    reviewedAt,
+  });
+
+  // Reset subscription status to free tier / cancelled pending
+  if (payment.subscriptionId) {
+    await SubscriptionModel.updateById(payment.subscriptionId, {
+      status: 'cancelled',
+      pendingPlanId: null,
+      pendingBillingInterval: null,
+    });
+  }
+
+  await logAdminAction({
+    adminId,
+    adminName,
+    adminRole: 'admin',
+    action: 'PAYMENT_REJECTED',
+    targetType: 'payment',
+    targetId: paymentId,
+    targetLabel: `${payment.customerName} — ₹${payment.amount} (${payment.planName})`,
+    details: { paymentId, customerId: payment.customerId, rejectionReason },
+  });
+
+  return { success: true, message: 'Payment rejected.' };
+}

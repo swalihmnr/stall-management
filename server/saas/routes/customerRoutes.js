@@ -15,7 +15,9 @@ import {
   createCheckoutOrder,
   verifyAndCompletePayment,
   validateAndApplyCoupon,
+  submitCustomerPayment,
 } from '../services/paymentService.js';
+import { requestEmailOtp, verifyEmailOtp } from '../services/emailVerificationService.js';
 import { issueSignedEntitlement } from '../services/entitlementService.js';
 import { customerAuthMiddleware } from '../middleware/customerAuth.js';
 
@@ -314,5 +316,68 @@ router.post('/devices/register', customerAuthMiddleware, async (req, res) => {
   }
 });
 
+// ── Email Verification ───────────────────────────────────────────────────────
+
+router.post('/verify-email/request-otp', customerAuthMiddleware, async (req, res) => {
+  try {
+    const cust = req.customer || req.user;
+    const result = await requestEmailOtp(cust.id, cust.email);
+    res.json(result);
+  } catch (err) {
+    res.status(429).json({ error: err.message });
+  }
+});
+
+router.post('/verify-email/confirm-otp', customerAuthMiddleware, async (req, res) => {
+  try {
+    const { otp } = req.body;
+    if (!otp) return res.status(400).json({ error: 'OTP is required' });
+    const cust = req.customer || req.user;
+    const result = await verifyEmailOtp(cust.id, String(otp));
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ── Customer Payment Submission ──────────────────────────────────────────────
+
+router.post('/payments/submit', customerAuthMiddleware, async (req, res) => {
+  try {
+    const { planId, billingInterval, transactionReference, proofNote, paymentMethod } = req.body;
+    if (!planId) return res.status(400).json({ error: 'planId is required' });
+    if (!transactionReference) return res.status(400).json({ error: 'transactionReference is required' });
+
+    const cust = req.customer || req.user;
+    const customer = await CustomerModel.findById(cust.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const result = await submitCustomerPayment({
+      customer,
+      planId,
+      billingInterval: billingInterval || 'monthly',
+      transactionReference,
+      proofNote,
+      paymentMethod: paymentMethod || 'upi_manual',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.get('/payments/status', customerAuthMiddleware, async (req, res) => {
+  try {
+    const cust = req.customer || req.user;
+    const payments = await PaymentModel.find({ customerId: cust.id });
+    // Return most recent payment
+    const sorted = payments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    res.json({ success: true, payments: sorted.slice(0, 10) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 export default router;
+
 

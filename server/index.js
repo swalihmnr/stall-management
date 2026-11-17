@@ -82,6 +82,7 @@ app.use(express.json({ limit: '10mb' }));
 
 // ── SaaS Subsystem Routes ───────────────────────────────────────────────────
 app.use('/api/admin', adminRoutes);
+app.use('/api/saas/admin', adminRoutes);
 app.use('/api/saas/customer', customerRoutes);
 
 // ── Health check (unauthenticated — used by Railway, mobile, monitoring) ────

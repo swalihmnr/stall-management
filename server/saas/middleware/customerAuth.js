@@ -27,6 +27,7 @@ export async function customerAuthMiddleware(req, res, next) {
     }
 
     req.customer = customer;
+    req.user = customer;
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });

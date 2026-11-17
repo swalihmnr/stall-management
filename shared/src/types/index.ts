@@ -123,6 +123,11 @@ export type Tab = 'dashboard' | 'sales' | 'expenses' | 'stock' | 'reports' | 'da
 export type AdminRole = 'super_admin' | 'admin' | 'support_staff' | 'finance_manager';
 
 export type SubscriptionStatus =
+  | 'pending_payment'
+  | 'payment_submitted'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
   | 'trialing'
   | 'active'
   | 'past_due'
@@ -130,7 +135,15 @@ export type SubscriptionStatus =
   | 'expired'
   | 'suspended';
 
-export type PaymentStatus = 'successful' | 'pending' | 'failed' | 'refunded';
+export type PaymentStatus =
+  | 'pending'
+  | 'submitted'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'successful'
+  | 'failed'
+  | 'refunded';
 
 export type BillingInterval = 'monthly' | 'yearly' | 'free_trial';
 
@@ -168,6 +181,8 @@ export interface SaaSCustomer {
   phone?: string;
   businessName?: string;
   status: 'active' | 'suspended' | 'pending';
+  isEmailVerified?: boolean;
+  emailVerifiedAt?: string;
   currentPlanId?: string;
   currentPlanName?: string;
   subscriptionId?: string;
@@ -205,6 +220,7 @@ export interface SaaSSubscription {
   gracePeriodEnd: string;
   cancelledAt?: string | null;
   cancelReason?: string | null;
+  rejectionReason?: string | null;
   autoRenew: boolean;
   latestPaymentId?: string | null;
   history: SubscriptionHistoryEvent[];
@@ -222,17 +238,36 @@ export interface SaaSPayment {
   planName: string;
   amount: number;
   currency: string;
-  paymentMethod: 'razorpay' | 'manual_bank_transfer' | 'cash' | 'upi';
+  paymentMethod: 'razorpay' | 'manual_bank_transfer' | 'cash' | 'upi' | 'upi_manual';
   status: PaymentStatus;
   razorpayOrderId?: string | null;
   razorpayPaymentId?: string | null;
   transactionReference: string;
   receiptNumber: string;
-  recordedBy: 'system' | 'admin';
+  recordedBy: 'system' | 'admin' | 'customer';
   recordedByAdminName?: string;
+  proofReference?: string | null;
+  proofNote?: string | null;
+  rejectionReason?: string | null;
+  reviewedByAdminId?: string | null;
+  reviewedByAdminName?: string | null;
+  reviewedAt?: string | null;
   refundAmount?: number | null;
   refundReason?: string | null;
   notes?: string | null;
+  createdAt: string;
+}
+
+export interface EmailVerificationRecord {
+  id: string;
+  customerId: string;
+  email: string;
+  otpHash: string;
+  expiresAt: string;
+  attempts: number;
+  maxAttempts: number;
+  resendCooldownUntil: string;
+  isUsed: boolean;
   createdAt: string;
 }
 
@@ -277,7 +312,7 @@ export interface SaaSAdminUser {
   createdAt: string;
 }
 
-export type EntitlementStatus = 'active' | 'free_tier' | 'grace_period' | 'read_only' | 'suspended';
+export type EntitlementStatus = 'active' | 'free_tier' | 'grace_period' | 'read_only' | 'suspended' | 'expired';
 
 export interface SignedEntitlement {
   id: string;

@@ -22,7 +22,7 @@ import { RestoreConfirmModal } from '../components/RestoreConfirmModal';
 import { AppDialog, DialogType } from '../components/AppDialog';
 import { validateBackupPayload } from '../../../shared/src/validation';
 import { AppSettings, AppData, BackupHistoryItem } from '../../../shared/src/types';
-import { getDefaultApiUrl, getResolvedApiUrl, getResolvedApiSecret } from '../services/apiConfig';
+import { getDefaultApiUrl, getResolvedApiUrl, getResolvedApiSecret, testApiConnection } from '../services/apiConfig';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -30,6 +30,9 @@ const LOGO_OPTIONS = ['🐓', '🐔', '🍗', '🥩', '🏪', '🏬', '🔪', '�
 
 function getFriendlyError(err: any, _url: string): string {
   const msg = err?.message || String(err);
+  if (msg.includes('NoRouteToHostException')) {
+    return 'Host unreachable (NoRouteToHostException).\n\nYour phone cannot reach this IP address. Please verify that your phone is connected to the same Wi-Fi router as your PC and check your PC\'s IP address.';
+  }
   if (
     msg.includes('Network request failed') ||
     msg.includes('ConnectException') ||
@@ -86,6 +89,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
   const [isSavingAuto, setIsSavingAuto] = useState(false);
   const [isSendingNow, setIsSendingNow] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
 
   // Standardized AppDialog state
   const [dialog, setDialog] = useState<{
@@ -232,6 +236,28 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
       await loadSettingsAndStats();
     } catch (err: any) {
       showDialog('Save Failed', err.message || 'Could not update sync settings', 'error');
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setIsTestingConnection(true);
+    try {
+      const res = await testApiConnection(apiUrl.trim());
+      if (res.ok) {
+        showDialog(
+          'Connection Successful',
+          `✓ ${res.message}\nServer Version: ${res.serverVersion || '1.0.0'}\nTarget: ${res.url}`,
+          'success'
+        );
+      } else {
+        showDialog(
+          'Connection Failed',
+          `${res.message}\n\nTarget URL: ${res.url}\n\nTroubleshooting Tip: Run "hostname -I" on your computer to check its current local Wi-Fi IP. Ensure your phone is connected to the same Wi-Fi router.`,
+          'error'
+        );
+      }
+    } finally {
+      setIsTestingConnection(false);
     }
   };
 
@@ -852,18 +878,42 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
               />
             </View>
 
-            <TouchableOpacity
-              style={[
-                styles.secondaryBtn,
-                { backgroundColor: colors.cardElevated, borderColor: colors.border },
-              ]}
-              onPress={handleSaveCloudSettings}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
-                Save Developer Config
-              </Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[
+                  styles.secondaryBtn,
+                  { flex: 1, backgroundColor: colors.cardElevated, borderColor: colors.primary },
+                ]}
+                onPress={handleTestConnection}
+                disabled={isTestingConnection}
+                activeOpacity={0.8}
+              >
+                {isTestingConnection ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <>
+                    <MaterialCommunityIcons name="lan-connect" size={16} color={colors.primary} style={{ marginRight: 6 }} />
+                    <Text style={[styles.secondaryBtnText, { color: colors.primary, fontWeight: '700' }]}>
+                      Test Ping
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.secondaryBtn,
+                  { flex: 1, backgroundColor: colors.primary, borderColor: colors.primary },
+                ]}
+                onPress={handleSaveCloudSettings}
+                activeOpacity={0.8}
+              >
+                <MaterialCommunityIcons name="content-save-outline" size={16} color="#ffffff" style={{ marginRight: 6 }} />
+                <Text style={[styles.secondaryBtnText, { color: '#ffffff', fontWeight: '700' }]}>
+                  Save URL
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </View>

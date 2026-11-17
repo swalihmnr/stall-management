@@ -3,14 +3,14 @@ import { getSetting } from '../database/settingsRepo';
 
 /**
  * Automatically resolves the host IP of the machine running Metro/Expo.
- * When running in Expo Go on a physical device, Metro loads the JS bundle
- * from http://<your-pc-ip>:8081/..., which reveals the local IP of your PC.
+ * When running in development, Metro loads the JS bundle from
+ * http://<your-pc-ip>:8081/..., which reveals the local IP of your PC.
  */
 export function getAutoDetectedHost(): string | null {
   try {
     const scriptURL: string | undefined = NativeModules.SourceCode?.scriptURL;
     if (scriptURL) {
-      // Supports http://, https://, and exp:// bundle URLs in Expo Go
+      // Supports http://, https://, and exp:// bundle URLs
       const matches = scriptURL.match(/(?:https?|exp):\/\/([^/:]+)(?::\d+)?/i);
       if (matches && matches[1]) {
         const host = matches[1];
@@ -24,21 +24,21 @@ export function getAutoDetectedHost(): string | null {
 }
 
 /**
- * Returns a sane default backend server URL based on the running environment.
+ * Returns a sane default backend server URL based on the environment.
  */
 export function getDefaultApiUrl(): string {
-  // 1. If Expo Public Env URL is specified
+  // 1. Environment variable if explicitly baked in build (Production / Custom)
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   }
 
-  // 2. Auto-detect from Expo packager IP (works out-of-the-box on physical phone via Expo Go)
+  // 2. Auto-detect from Metro packager IP if running dev bundle
   const autoHost = getAutoDetectedHost();
   if (autoHost) {
     return `http://${autoHost}:3001`;
   }
 
-  // 3. Fallback to this development machine's local Wi-Fi IP
+  // 3. Fallback: Local Wi-Fi development host
   return 'http://192.168.1.5:3001';
 }
 
@@ -49,12 +49,11 @@ export async function getResolvedApiUrl(): Promise<string> {
   const storedUrl = (await getSetting('apiUrl', '')).trim();
 
   // If user explicitly configured an external or custom URL, respect it
-  if (storedUrl && storedUrl !== 'http://10.0.2.2:3001') {
+  if (storedUrl) {
     return storedUrl.replace(/\/$/, '');
   }
 
-  // If storedUrl is empty or still points to the 10.0.2.2 emulator default,
-  // check if we can auto-detect the PC's actual local Wi-Fi IP
+  // Check if auto-detected host is available
   const autoHost = getAutoDetectedHost();
   if (autoHost) {
     return `http://${autoHost}:3001`;
@@ -63,10 +62,12 @@ export async function getResolvedApiUrl(): Promise<string> {
   return getDefaultApiUrl();
 }
 
-const DEFAULT_PRECONFIGURED_SECRET = '262265913de45eed6eeca7469ee86a63fa7c79bb43ef120e2dc55371e0f3c5d593c364b4787d5556';
-
+/**
+ * API Secret is optional and fetched from user settings or environment,
+ * never hardcoded in production source code.
+ */
 export function getDefaultApiSecret(): string {
-  return process.env.EXPO_PUBLIC_API_SECRET || DEFAULT_PRECONFIGURED_SECRET;
+  return process.env.EXPO_PUBLIC_API_SECRET || '';
 }
 
 export async function getResolvedApiSecret(): Promise<string> {
@@ -74,4 +75,68 @@ export async function getResolvedApiSecret(): Promise<string> {
   return stored || getDefaultApiSecret();
 }
 
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  url: string;
+  latencyMs?: number;
+  serverVersion?: string;
+}
 
+/**
+ * Actively pings the backend server /api/health endpoint with a 6-second timeout.
+ * Provides human-friendly diagnostics for network troubleshooting.
+ */
+export async function testApiConnection(customUrl?: string): Promise<ConnectionTestResult> {
+  const targetUrl = (customUrl || (await getResolvedApiUrl())).replace(/\/$/, '');
+  const startTime = Date.now();
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const res = await fetch(`${targetUrl}/api/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const latencyMs = Date.now() - startTime;
+
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: true,
+        message: `Successfully connected to server (${latencyMs}ms)`,
+        url: targetUrl,
+        latencyMs,
+        serverVersion: data.version || '1.0.0',
+      };
+    } else {
+      return {
+        ok: false,
+        message: `Server reachable but returned HTTP ${res.status}: ${res.statusText}`,
+        url: targetUrl,
+      };
+    }
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    const rawMsg = err?.message || String(err);
+
+    let errorDetail = rawMsg;
+    if (err.name === 'AbortError' || rawMsg.includes('aborted') || rawMsg.includes('timeout')) {
+      errorDetail = 'Connection timed out after 6 seconds. Server did not respond. Check your IP and Wi-Fi connection.';
+    } else if (rawMsg.includes('NoRouteToHostException')) {
+      errorDetail = 'Host unreachable (NoRouteToHostException). Your phone cannot reach this IP address. Ensure your phone is connected to the same Wi-Fi router as your computer.';
+    } else if (rawMsg.includes('ConnectException') || rawMsg.includes('ECONNREFUSED')) {
+      errorDetail = 'Connection refused. No server is running on port 3001 at that IP address. Please start the server with "npm start" on your PC.';
+    } else if (rawMsg.includes('CLEARTEXT') || rawMsg.includes('UnknownServiceException')) {
+      errorDetail = 'Cleartext HTTP policy blocked the request. Ensure you have the latest updated APK with network security policy installed.';
+    }
+
+    return {
+      ok: false,
+      message: errorDetail,
+      url: targetUrl,
+    };
+  }
+}

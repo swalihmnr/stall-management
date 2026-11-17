@@ -23,6 +23,7 @@ let saasStore = {
   payments: [],
   coupons: [],
   auditLogs: [],
+  emailVerifications: [],
   settings: {
     saasName: 'Chicken Stall SaaS Platform',
     supportEmail: 'support@chickenstall.com',
@@ -139,6 +140,7 @@ export const SubscriptionModel = createCollection('subscriptions');
 export const PaymentModel = createCollection('payments');
 export const CouponModel = createCollection('coupons');
 export const AuditLogModel = createCollection('auditLogs');
+export const EmailVerificationModel = createCollection('emailVerifications');
 
 export const SettingsRepo = {
   async get() {

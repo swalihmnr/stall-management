@@ -173,6 +173,20 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
 
+  getPendingPayments: async () =>
+    adminFetch<{ payments: any[] }>('/payments/pending'),
+
+  approvePayment: async (paymentId: string) =>
+    adminFetch<{ success: boolean; message?: string; error?: string }>(`/payments/${paymentId}/approve`, {
+      method: 'POST',
+    }),
+
+  rejectPayment: async (paymentId: string, rejectionReason: string) =>
+    adminFetch<{ success: boolean; message?: string; error?: string }>(`/payments/${paymentId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ rejectionReason }),
+    }),
+
   // Coupons
   getCoupons: async () =>
     adminFetch<{ coupons: SaaSCoupon[] }>('/coupons'),

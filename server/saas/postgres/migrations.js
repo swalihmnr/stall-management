@@ -40,6 +40,40 @@ export async function runMigrations() {
         VALUES (1, '001_initial_schema')
         ON CONFLICT (version) DO NOTHING;
       `);
+
+      // Migration 2: Email verification and payment approval columns
+      const mig2Check = await client.query('SELECT version FROM saas_schema_migrations WHERE version = 2');
+      if (mig2Check.rowCount === 0) {
+        await client.query(`
+          ALTER TABLE saas_customers ADD COLUMN IF NOT EXISTS is_email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE saas_customers ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS proof_reference VARCHAR(128);
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS proof_note TEXT;
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS reviewed_by_admin_id TEXT;
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS reviewed_by_admin_name VARCHAR(100);
+          ALTER TABLE saas_payments ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+
+          CREATE TABLE IF NOT EXISTS saas_email_verifications (
+            id TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL REFERENCES saas_customers(id) ON DELETE CASCADE,
+            email VARCHAR(255) NOT NULL,
+            otp_hash VARCHAR(255) NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            attempts INT NOT NULL DEFAULT 0,
+            max_attempts INT NOT NULL DEFAULT 5,
+            resend_cooldown_until TIMESTAMPTZ NOT NULL,
+            is_used BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE INDEX IF NOT EXISTS idx_email_verif_cust ON saas_email_verifications (customer_id);
+          CREATE INDEX IF NOT EXISTS idx_email_verif_email ON saas_email_verifications (email);
+
+          INSERT INTO saas_schema_migrations (version, name) VALUES (2, '002_email_verification_and_approval');
+        `);
+        console.log('[PostgreSQL-Migrations] Applied migration 002_email_verification_and_approval');
+      }
     });
 
     console.log('[PostgreSQL-Migrations] Schema applied successfully.');

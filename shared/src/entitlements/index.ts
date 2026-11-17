@@ -42,6 +42,12 @@ export const FREE_TIER_FEATURES = [
   'basic_stock',
   'basic_reports',
   'offline_storage',
+  'expense_categories',
+  'sales_counter',
+  'stock_management',
+  'expenses',
+  'daily_briefing',
+  'reports_basic',
 ];
 
 export function evaluateOfflineEntitlement(
@@ -108,16 +114,16 @@ export function evaluateOfflineEntitlement(
     };
   }
 
-  // 3. Grace Period Expired -> Safe Read-Only Mode (Records preserved!)
+  // 3. Grace Period Expired -> Safe Free Tier Fallback (Local stall records never locked!)
   return {
-    isValid: false,
-    status: 'read_only',
-    isReadOnly: true,
+    isValid: true,
+    status: 'expired',
+    isReadOnly: false,
     isExpired: true,
     isGracePeriod: false,
     daysRemaining: 0,
-    message: 'Subscription and grace period expired. All past records remain safely accessible in read-only mode.',
-    canAccessFeature: () => false,
+    message: 'Paid subscription expired. Reverted to Free Plan (daily sales, expenses, and stock remain active offline).',
+    canAccessFeature: (key: string) => FREE_TIER_FEATURES.includes(key),
   };
 }
 

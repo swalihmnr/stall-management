@@ -17,7 +17,7 @@ import {
   changeSubscriptionPlan,
   cancelSubscription,
 } from '../services/subscriptionService.js';
-import { recordManualPayment } from '../services/paymentService.js';
+import { recordManualPayment, approvePayment, rejectPayment } from '../services/paymentService.js';
 import { logAdminAction } from '../services/auditService.js';
 import { adminAuthMiddleware } from '../middleware/adminAuth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -263,6 +263,17 @@ router.get('/subscriptions', adminAuthMiddleware, async (req, res) => {
     }
 
     res.json({ subscriptions: subs.slice(-100).reverse() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/subscriptions/:id', adminAuthMiddleware, async (req, res) => {
+  try {
+    const sub = await SubscriptionModel.findById(req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Subscription not found' });
+    const evaluated = await evaluateSubscriptionStatus(sub);
+    res.json({ success: true, subscription: evaluated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -736,6 +747,53 @@ router.post('/system/compression-benchmark', adminAuthMiddleware, async (req, re
     res.json({ success: true, benchmark });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Admin Payment Approval ───────────────────────────────────────────────────
+
+router.get('/payments/pending', adminAuthMiddleware, async (req, res) => {
+  try {
+    const allPayments = await PaymentModel.find();
+    const pending = allPayments.filter(p => p.status === 'submitted' || p.status === 'under_review');
+    // Enrich with customer info
+    const enriched = await Promise.all(pending.map(async (p) => {
+      const customer = await CustomerModel.findById(p.customerId);
+      const plan = await PlanModel.findById(p.planId);
+      return {
+        ...p,
+        customerEmail: customer?.email,
+        customerPhone: customer?.phone,
+        isEmailVerified: customer?.isEmailVerified,
+        planName: plan?.name,
+        planMonthlyPrice: plan?.monthlyPrice,
+      };
+    }));
+    res.json({ success: true, payments: enriched });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/payments/:id/approve', adminAuthMiddleware, async (req, res) => {
+  try {
+    const result = await approvePayment(req.params.id, req.admin.id, req.admin.name);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/payments/:id/reject', adminAuthMiddleware, async (req, res) => {
+  try {
+    const { rejectionReason } = req.body;
+    if (!rejectionReason) {
+      return res.status(400).json({ error: 'rejectionReason is required' });
+    }
+    const result = await rejectPayment(req.params.id, req.admin.id, req.admin.name, rejectionReason);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

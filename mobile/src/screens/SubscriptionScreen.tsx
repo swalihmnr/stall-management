@@ -64,6 +64,13 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
   const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  // Payment submission state (admin-review flow)
+  const [paymentStep, setPaymentStep] = useState<'plan_select' | 'payment_form' | 'submitted'>('plan_select');
+  const [transactionRef, setTransactionRef] = useState('');
+  const [proofNote, setProofNote] = useState('');
+  const [paymentMethodChoice, setPaymentMethodChoice] = useState<'upi_manual' | 'manual_bank_transfer' | 'cash'>('upi_manual');
+  const [lastPaymentStatus, setLastPaymentStatus] = useState<string | null>(null);
+
   // Standardized AppDialog state
   const [dialog, setDialog] = useState<{
     visible: boolean;
@@ -337,11 +344,28 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
       });
       return;
     }
+    // Move to payment details form
+    setPaymentStep('payment_form');
+  };
+
+  const handleSubmitPayment = async () => {
+    if (!selectedPlan || !customerToken) return;
+
+    if (!transactionRef.trim() || transactionRef.trim().length < 3) {
+      setDialog({
+        visible: true,
+        type: 'warning',
+        title: 'Transaction Reference Required',
+        message: 'Please enter your UPI transaction ID, UTR number, or bank reference number so our admin can verify your payment.',
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+      return;
+    }
 
     setIsProcessing(true);
     try {
-      // 1. Create order on backend
-      const checkoutRes = await fetch(`${configuredUrl}/api/saas/customer/subscription/checkout`, {
+      const res = await fetch(`${configuredUrl}/api/saas/customer/payments/submit`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -350,59 +374,38 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
         body: JSON.stringify({
           planId: selectedPlan.id,
           billingInterval,
-          couponCode: couponCode.trim().toUpperCase(),
+          transactionReference: transactionRef.trim(),
+          proofNote: proofNote.trim() || undefined,
+          paymentMethod: paymentMethodChoice,
         }),
       });
 
-      const checkoutData = await checkoutRes.json();
-      if (!checkoutRes.ok) throw new Error(checkoutData.error || 'Failed to initialize order');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Payment submission failed');
 
-      // 2. Perform backend payment verification & signature generation
-      const verifyRes = await fetch(`${configuredUrl}/api/saas/customer/subscription/verify-payment`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${customerToken}`,
-        },
-        body: JSON.stringify({
-          orderId: checkoutData.order.orderId,
-          razorpayPaymentId: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          razorpaySignature: 'server_verified_sig',
-          planId: selectedPlan.id,
-          billingInterval,
-          amount: checkoutData.finalAmount,
-          couponCode: couponCode.trim().toUpperCase(),
-        }),
-      });
-
-      const verifyData = await verifyRes.json();
-      if (!verifyRes.ok) throw new Error(verifyData.error || 'Payment verification failed');
-
-      // 3. Cryptographically signed HMAC-SHA256 entitlement received from backend
-      const verifiedEntitlement: SignedEntitlement = verifyData.entitlement;
-      if (!verifiedEntitlement || !verifiedEntitlement.signature) {
-        throw new Error('Server did not return a valid signed entitlement');
-      }
-
-      // 4. Save signed entitlement locally in SQLite
-      await setSetting(SETTING_KEY_ENTITLEMENT, JSON.stringify(verifiedEntitlement));
-      setEntitlement(verifiedEntitlement);
-      setSelectedPlan(null);
+      setLastPaymentStatus('submitted');
+      setPaymentStep('submitted');
+      setTransactionRef('');
+      setProofNote('');
 
       setDialog({
         visible: true,
         type: 'success',
-        title: 'Subscription Activated! 🎉',
-        message: `Your stall is now active on ${selectedPlan.name}!\n\nA cryptographic offline entitlement has been stored on your phone. You can use all premium features without an active internet connection.`,
-        confirmLabel: 'Great!',
-        onConfirm: closeDialog,
+        title: 'Payment Submitted ✓',
+        message: `Your payment has been submitted for review.\n\nReference: ${data.receiptNumber}\n\nOur admin will verify your payment and activate your ${selectedPlan.name} plan within 24 hours. You will see the status update here.`,
+        confirmLabel: 'Got It',
+        onConfirm: () => {
+          closeDialog();
+          setSelectedPlan(null);
+          setPaymentStep('plan_select');
+        },
       });
     } catch (err: any) {
       setDialog({
         visible: true,
         type: 'error',
-        title: 'Activation Error',
-        message: err.message || 'Payment or subscription verification failed',
+        title: 'Submission Failed',
+        message: err.message || 'Could not submit payment. Check your connection and try again.',
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -769,23 +772,25 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
         </View>
       </Modal>
 
-      {/* ── Order Confirmation / Checkout Modal ────────────────────────────── */}
+      {/* ── Order Confirmation / Payment Submission Modal ────────────────── */}
       <Modal
         visible={Boolean(selectedPlan)}
         transparent
         animationType="slide"
-        onRequestClose={() => setSelectedPlan(null)}
+        onRequestClose={() => { setSelectedPlan(null); setPaymentStep('plan_select'); }}
       >
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalContent, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Confirm Subscription</Text>
-              <TouchableOpacity onPress={() => setSelectedPlan(null)}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                {paymentStep === 'plan_select' ? 'Confirm Subscription' : 'Submit Payment Proof'}
+              </Text>
+              <TouchableOpacity onPress={() => { setSelectedPlan(null); setPaymentStep('plan_select'); }}>
                 <MaterialCommunityIcons name="close" size={20} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
 
-            {selectedPlan && (
+            {selectedPlan && paymentStep === 'plan_select' && (
               <>
                 <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
                   Selected Plan: <Text style={{ color: colors.primary }}>{selectedPlan.name}</Text>
@@ -823,38 +828,25 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
                   </TouchableOpacity>
                 </View>
 
-                {/* Coupon Code Input */}
-                <View style={styles.couponRow}>
-                  <TextInput
-                    style={[
-                      styles.couponInput,
-                      { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text },
-                    ]}
-                    placeholder="Enter Coupon (e.g. WELCOME50)"
-                    placeholderTextColor={colors.textSubtle}
-                    value={couponCode}
-                    onChangeText={setCouponCode}
-                    autoCapitalize="characters"
-                  />
-                  <TouchableOpacity
-                    style={[styles.applyBtn, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
-                    onPress={handleApplyCoupon}
-                  >
-                    <Text style={[styles.applyBtnText, { color: colors.primary }]}>Apply</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {couponFeedback && (
-                  <Text style={[styles.couponFeedback, { color: couponFeedback.startsWith('✓') ? '#10b981' : '#ef4444' }]}>
-                    {couponFeedback}
+                {/* Payment instructions */}
+                <View style={[styles.safetyBox, { backgroundColor: isDark ? '#1a2332' : '#eff6ff', borderColor: isDark ? '#1e3a5f' : '#bfdbfe' }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                    <MaterialCommunityIcons name="information-outline" size={16} color="#3b82f6" />
+                    <Text style={[styles.safetyTitle, { color: isDark ? '#93c5fd' : '#1d4ed8', marginLeft: 6 }]}>
+                      How Payment Works
+                    </Text>
+                  </View>
+                  <Text style={[styles.safetyDesc, { color: isDark ? '#94a3b8' : '#334155' }]}>
+                    1. Pay ₹{billingInterval === 'yearly' ? selectedPlan.yearlyPrice : selectedPlan.monthlyPrice} via UPI / bank transfer to our account.{'\n'}
+                    2. Enter your transaction ID on the next screen.{'\n'}
+                    3. Our admin will verify and activate your plan within 24 hours.
                   </Text>
-                )}
+                </View>
 
                 <View style={styles.modalActions}>
                   <TouchableOpacity
                     style={[styles.modalCancelBtn, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
-                    onPress={() => setSelectedPlan(null)}
-                    disabled={isProcessing}
+                    onPress={() => { setSelectedPlan(null); setPaymentStep('plan_select'); }}
                   >
                     <Text style={[styles.modalCancelText, { color: colors.text }]}>Cancel</Text>
                   </TouchableOpacity>
@@ -862,12 +854,84 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
                   <TouchableOpacity
                     style={[styles.modalConfirmBtn, { backgroundColor: colors.primary }]}
                     onPress={handleConfirmSubscription}
+                  >
+                    <Text style={styles.modalConfirmText}>I've Made Payment →</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
+            {selectedPlan && paymentStep === 'payment_form' && (
+              <>
+                <Text style={[styles.inputLabel, { color: colors.textMuted, marginBottom: 4 }]}>
+                  Plan: <Text style={{ color: colors.primary }}>{selectedPlan.name}</Text>
+                  {'  '}Amount: <Text style={{ color: colors.primary }}>₹{billingInterval === 'yearly' ? selectedPlan.yearlyPrice : selectedPlan.monthlyPrice}</Text>
+                </Text>
+
+                <Text style={[styles.inputLabel, { color: colors.text, marginTop: 12, marginBottom: 4 }]}>Payment Method</Text>
+                <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+                  {(['upi_manual', 'manual_bank_transfer', 'cash'] as const).map(method => (
+                    <TouchableOpacity
+                      key={method}
+                      style={[
+                        styles.intervalBtn,
+                        {
+                          backgroundColor: paymentMethodChoice === method ? colors.primary : colors.cardElevated,
+                          borderColor: paymentMethodChoice === method ? colors.primary : colors.border,
+                          flex: 1,
+                        },
+                      ]}
+                      onPress={() => setPaymentMethodChoice(method)}
+                    >
+                      <Text style={{ color: paymentMethodChoice === method ? '#fff' : colors.text, fontSize: 11, fontWeight: '600', textAlign: 'center' }}>
+                        {method === 'upi_manual' ? 'UPI' : method === 'manual_bank_transfer' ? 'Bank' : 'Cash'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={[styles.inputLabel, { color: colors.text, marginBottom: 4 }]}>
+                  Transaction ID / UTR Number *
+                </Text>
+                <TextInput
+                  style={[styles.authInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                  placeholder="e.g. UPI123456789 or UTR000111222333"
+                  placeholderTextColor={colors.textSubtle}
+                  value={transactionRef}
+                  onChangeText={setTransactionRef}
+                  autoCapitalize="characters"
+                />
+
+                <Text style={[styles.inputLabel, { color: colors.text, marginBottom: 4, marginTop: 8 }]}>
+                  Additional Note (optional)
+                </Text>
+                <TextInput
+                  style={[styles.authInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                  placeholder="e.g. Paid via GPay to 9876543210"
+                  placeholderTextColor={colors.textSubtle}
+                  value={proofNote}
+                  onChangeText={setProofNote}
+                  multiline
+                />
+
+                <View style={styles.modalActions}>
+                  <TouchableOpacity
+                    style={[styles.modalCancelBtn, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
+                    onPress={() => setPaymentStep('plan_select')}
+                    disabled={isProcessing}
+                  >
+                    <Text style={[styles.modalCancelText, { color: colors.text }]}>← Back</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.modalConfirmBtn, { backgroundColor: colors.primary }]}
+                    onPress={handleSubmitPayment}
                     disabled={isProcessing}
                   >
                     {isProcessing ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
-                      <Text style={styles.modalConfirmText}>Confirm & Activate</Text>
+                      <Text style={styles.modalConfirmText}>Submit for Review</Text>
                     )}
                   </TouchableOpacity>
                 </View>
