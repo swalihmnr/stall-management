@@ -27,6 +27,63 @@ const SETTING_KEY_CUSTOMER_TOKEN = 'customer_auth_token';
 const SETTING_KEY_CUSTOMER_INFO = 'customer_account_info';
 const SETTING_KEY_DEVICE_ID = 'saas_device_id';
 
+const DEFAULT_FALLBACK_PLANS: SaaSPlan[] = [
+  {
+    id: 'plan_trial',
+    name: 'Free Trial',
+    slug: 'free-trial',
+    description: 'Full feature trial for 14 days. Ideal for new chicken stall owners.',
+    monthlyPrice: 0,
+    yearlyPrice: 0,
+    trialDays: 14,
+    billingInterval: 'free_trial',
+    maxDevices: 1,
+    features: ['sales_counter', 'stock_management', 'expenses', 'daily_briefing', 'reports_basic'],
+    entitlements: { maxDailySales: 500, scheduledEmailBackup: false },
+    displayOrder: 1,
+    isActive: true,
+    isArchived: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_starter',
+    name: 'Starter Stall',
+    slug: 'starter-stall',
+    description: 'For standalone single-counter stalls wanting fast local sales & inventory tracking.',
+    monthlyPrice: 299,
+    yearlyPrice: 2999,
+    trialDays: 0,
+    billingInterval: 'monthly',
+    maxDevices: 1,
+    features: ['sales_counter', 'stock_management', 'expenses', 'daily_briefing', 'reports_basic', 'scheduled_backups'],
+    entitlements: { maxDailySales: 1000, scheduledEmailBackup: true },
+    displayOrder: 2,
+    isActive: true,
+    isArchived: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_pro',
+    name: 'Professional Stall',
+    slug: 'professional-stall',
+    description: 'High-volume stalls with multi-counter devices, advanced profit analysis and email archives.',
+    monthlyPrice: 699,
+    yearlyPrice: 6999,
+    trialDays: 0,
+    billingInterval: 'monthly',
+    maxDevices: 3,
+    features: ['sales_counter', 'stock_management', 'expenses', 'daily_briefing', 'reports_advanced', 'scheduled_backups', 'multi_device'],
+    entitlements: { maxDailySales: 5000, scheduledEmailBackup: true, multiDeviceSync: true },
+    displayOrder: 3,
+    isActive: true,
+    isArchived: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
 export function SubscriptionScreen({ onNavigateTab }: Props) {
   const { colors, isDark } = useTheme();
 
@@ -137,17 +194,17 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
         clearTimeout(timeout);
         if (res.ok) {
           const data = await res.json();
-          setPlans(data.plans || []);
+          setPlans(data.plans || DEFAULT_FALLBACK_PLANS);
           setServerError(null);
         } else {
           setServerError(`server_error_${res.status}`);
-          setPlans([]);
+          setPlans(DEFAULT_FALLBACK_PLANS);
         }
       } catch (e: any) {
         clearTimeout(timeout);
         const isTimeout = e?.name === 'AbortError';
         setServerError(isTimeout ? 'timeout' : 'unreachable');
-        setPlans([]);
+        setPlans(DEFAULT_FALLBACK_PLANS);
       }
     } finally {
       setLoading(false);
@@ -581,18 +638,28 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
           <Text style={[styles.errorDesc, { color: isDark ? '#f43f5e' : '#e11d48' }]}>
             {serverError === 'timeout'
               ? 'Request to cloud server timed out (8s).'
-              : 'Could not reach backend server.'}
+              : `Could not reach backend server at:\n${configuredUrl || 'No URL configured'}`}
           </Text>
-          <TouchableOpacity
-            style={[styles.retryBtn, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
-            onPress={() => {
-              setRefreshing(true);
-              loadData();
-            }}
-          >
-            <MaterialCommunityIcons name="reload" size={14} color={colors.primary} />
-            <Text style={[styles.retryBtnText, { color: colors.text }]}>Retry Connection</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <TouchableOpacity
+              style={[styles.retryBtn, { backgroundColor: colors.cardElevated, borderColor: colors.border, flex: 1 }]}
+              onPress={() => {
+                setRefreshing(true);
+                loadData();
+              }}
+            >
+              <MaterialCommunityIcons name="reload" size={14} color={colors.primary} />
+              <Text style={[styles.retryBtnText, { color: colors.text }]}>Retry</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.retryBtn, { backgroundColor: colors.primary, borderColor: colors.primary, flex: 1 }]}
+              onPress={() => onNavigateTab('settings')}
+            >
+              <MaterialCommunityIcons name="cog-outline" size={14} color="#ffffff" />
+              <Text style={[styles.retryBtnText, { color: '#ffffff' }]}>Fix URL in Settings</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : plans.length === 0 ? (
         <View style={[styles.emptyPlansCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
