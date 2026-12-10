@@ -312,15 +312,25 @@ export interface SaaSAdminUser {
   createdAt: string;
 }
 
-export type EntitlementStatus = 'active' | 'free_tier' | 'grace_period' | 'read_only' | 'suspended' | 'expired';
+export type EntitlementStatus =
+  | 'active'
+  | 'free_tier'
+  | 'grace_period'
+  | 'read_only'
+  | 'suspended'
+  | 'revoked'
+  | 'expired';
 
 export interface SignedEntitlement {
   id: string;
+  licenseKey?: string;
   customerId: string;
   customerEmail: string;
+  shopId?: string;
   businessName?: string;
   subscriptionId: string;
   planId: string;
+  planSlug?: string;
   planName: string;
   status: EntitlementStatus;
   features: string[];
@@ -328,7 +338,45 @@ export interface SignedEntitlement {
   issuedAt: string;
   expiresAt: string;
   gracePeriodExpiresAt: string;
+  offlineRefreshDeadline?: string;
+  alg?: 'RS256' | 'HS256';
+  keyId?: string;
   signature: string;
+}
+
+export interface ShopProfile {
+  _id: string;
+  ownerId: string;
+  name: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  address?: {
+    line1?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+    country?: string;
+  };
+  businessInfo?: {
+    businessType?: string;
+    gstNumber?: string;
+    fssaiNumber?: string;
+    notes?: string;
+  };
+  registrationDate: string;
+  status: 'active' | 'suspended' | 'archived';
+}
+
+export interface ShopDeviceInfo {
+  _id?: string;
+  id?: string;
+  deviceIdentifier: string;
+  deviceName: string;
+  platform: 'web' | 'android' | 'ios' | 'other';
+  status: 'active' | 'deactivated' | 'revoked';
+  activatedAt: string;
+  lastVerifiedAt: string;
 }
 
 export interface SaaSSettings {

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import nodemailer from 'nodemailer';
 import { EmailVerificationModel, CustomerModel } from '../db.js';
 
 const OTP_EXPIRY_MINUTES = 15;
@@ -8,6 +9,66 @@ const MAX_ATTEMPTS = 5;
 
 function generateOtp() {
   return String(crypto.randomInt(100000, 999999));
+}
+
+/**
+ * Sends OTP verification email via configured SMTP (e.g. Gmail).
+ */
+async function sendOtpEmail(toEmail, otp) {
+  const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
+  const smtpUser = process.env.SMTP_USER;
+  const smtpPass = process.env.SMTP_PASS;
+  const smtpFrom = process.env.SMTP_FROM || (smtpUser ? `Chicken Stall <${smtpUser}>` : 'Chicken Stall <no-reply@chickenstall.com>');
+
+  if (!smtpUser || !smtpPass) {
+    console.warn(`[EMAIL VERIFICATION] SMTP credentials not set in server/.env. Simulated email with OTP for ${toEmail}: ${otp}`);
+    return { sent: false, reason: 'smtp_not_configured' };
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    auth: { user: smtpUser, pass: smtpPass },
+  });
+
+  const mailOptions = {
+    from: smtpFrom,
+    to: toEmail,
+    subject: `Your Verification Code: ${otp} — Chicken Stall Management`,
+    text: `Your Chicken Stall verification code is: ${otp}\n\nThis code will expire in 15 minutes.\nIf you did not request this code, please ignore this email.`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+        <div style="text-align: center; margin-bottom: 20px;">
+          <h2 style="color: #ea580c; margin: 0; font-size: 22px;">🍗 Chicken Stall SaaS</h2>
+          <p style="color: #64748b; font-size: 13px; margin: 4px 0 0;">Stall Account Email Verification</p>
+        </div>
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; text-align: center; margin-bottom: 20px;">
+          <p style="color: #475569; font-size: 14px; margin: 0 0 12px;">Your 6-digit email verification code is:</p>
+          <div style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #0f172a; font-family: monospace; padding: 10px 0;">
+            ${otp}
+          </div>
+          <p style="color: #94a3b8; font-size: 12px; margin: 12px 0 0;">This code is valid for <strong>15 minutes</strong>. Do not share it with anyone.</p>
+        </div>
+        <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin: 0;">
+          Once verified, you will be able to activate your paid subscription (Starter / Pro / Enterprise) with automated cloud backups.
+        </p>
+        <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
+          Chicken Stall Management System • Automated Security Service
+        </div>
+      </div>
+    `,
+  };
+
+  try {
+    const info = await transporter.sendMail(mailOptions);
+    console.log(`[EMAIL VERIFICATION] Sent OTP email to ${toEmail}: ${info.messageId}`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error(`[EMAIL VERIFICATION] Failed to send email via SMTP to ${toEmail}:`, err.message);
+    return { sent: false, error: err.message };
+  }
 }
 
 /**
@@ -46,17 +107,21 @@ export async function requestEmailOtp(customerId, email) {
     createdAt: now.toISOString(),
   });
 
-  // In production: send OTP via email (nodemailer/sendgrid etc.)
-  // For now: log it (admin can see it in server console)
-  console.log(`[EMAIL VERIFICATION] OTP for ${email}: ${otp}  (expires in ${OTP_EXPIRY_MINUTES} min)`);
+  // Send email via nodemailer SMTP (Gmail)
+  const emailResult = await sendOtpEmail(email, otp);
+
+  console.log(`[EMAIL VERIFICATION] OTP for ${email}: ${otp} (expires in ${OTP_EXPIRY_MINUTES} min) - Email status: ${emailResult.sent ? 'SENT' : 'NOT_SENT'}`);
 
   return {
     success: true,
-    message: `OTP sent to ${email}. Valid for ${OTP_EXPIRY_MINUTES} minutes.`,
+    message: emailResult.sent
+      ? `Verification code sent to ${email}. Valid for ${OTP_EXPIRY_MINUTES} minutes.`
+      : `OTP generated for ${email}. Note: Configure SMTP_USER and SMTP_PASS in server/.env to deliver to your live Gmail inbox.`,
     expiresAt,
     resendAfter: resendCooldownUntil,
-    // ONLY return OTP in development mode to allow testing
-    ...(process.env.NODE_ENV !== 'production' && { devOtp: otp }),
+    emailSent: emailResult.sent,
+    // Return OTP in dev / if SMTP is not configured so testing is never blocked
+    ...((process.env.NODE_ENV !== 'production' || !emailResult.sent) && { devOtp: otp }),
   };
 }
 

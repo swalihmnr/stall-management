@@ -35,6 +35,16 @@ export function SubscriptionsModule({ onExtendSubModal }: Props) {
     loadSubscriptions();
   }, [statusFilter]);
 
+  const handleToggleSuspend = async (sub: SaaSSubscription) => {
+    const suspend = sub.status !== 'suspended';
+    try {
+      await adminApi.suspendSubscription(sub.id, suspend, suspend ? 'Suspended by admin' : 'Reactivated by admin');
+      await loadSubscriptions();
+    } catch (err: any) {
+      console.error('Suspension update failed:', err.message);
+    }
+  };
+
   const handleCancelSub = async (sub: SaaSSubscription) => {
     const reason = window.prompt(`Are you sure you want to cancel ${sub.customerName}'s subscription? Enter cancellation reason:`);
     if (reason === null) return;
@@ -173,6 +183,15 @@ export function SubscriptionsModule({ onExtendSubModal }: Props) {
                           >
                             <History size={14} />
                           </button>
+                          {sub.status !== 'cancelled' && (
+                            <button
+                              onClick={() => handleToggleSuspend(sub)}
+                              className="px-2 py-1 text-amber-500 hover:bg-amber-500/10 rounded-lg text-xs font-bold transition"
+                              title={sub.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                            >
+                              {sub.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                            </button>
+                          )}
                           {sub.status !== 'cancelled' && (
                             <button
                               onClick={() => handleCancelSub(sub)}

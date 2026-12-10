@@ -11,8 +11,16 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 import { getSalesByDateRange } from '../database/saleRepo';
 import { getExpensesByDateRange } from '../database/expenseRepo';
+import { getSetting } from '../database/settingsRepo';
 import { formatINR } from '../../../shared/src/calculations';
-import { Sale, Expense } from '../../../shared/src/types';
+import { Sale, Expense, SignedEntitlement } from '../../../shared/src/types';
+import { evaluateOfflineEntitlement } from '../../../shared/src/entitlements';
+import { AppDialog, DialogType } from '../components/AppDialog';
+import {
+  getSecureItem,
+  SECURE_KEY_PUBLIC_KEY,
+  SETTING_KEY_ENTITLEMENT,
+} from '../services/subscriptionApi';
 
 type DateFilter = 'today' | 'yesterday' | '7days' | '30days' | 'custom';
 
@@ -23,6 +31,62 @@ export function ReportsScreen() {
   const [customDate, setCustomDate] = useState(todayStr);
   const [sales, setSales] = useState<Sale[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+
+  // SaaS Entitlement state
+  const [entitlement, setEntitlement] = useState<SignedEntitlement | null>(null);
+  const [publicKeyPem, setPublicKeyPem] = useState<string>('');
+  const [dialog, setDialog] = useState<{
+    visible: boolean;
+    type?: DialogType;
+    title: string;
+    message: string;
+  }>({ visible: false, title: '', message: '' });
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+
+  useEffect(() => {
+    (async () => {
+      const [raw, pubKey] = await Promise.all([
+        getSetting(SETTING_KEY_ENTITLEMENT, ''),
+        getSecureItem(SECURE_KEY_PUBLIC_KEY),
+      ]);
+      if (pubKey) setPublicKeyPem(pubKey);
+      if (raw) {
+        try {
+          setEntitlement(JSON.parse(raw));
+        } catch {}
+      }
+    })();
+  }, []);
+
+  const offlineEntitlement = useMemo(
+    () => evaluateOfflineEntitlement(entitlement, Date.now(), publicKeyPem || undefined),
+    [entitlement, publicKeyPem]
+  );
+  const canAccess30Days = offlineEntitlement.canAccessFeature('date_filters_30d');
+  const canAccessCustom = offlineEntitlement.canAccessFeature('date_filters_custom');
+
+  const handleFilterPress = (f: DateFilter) => {
+    if (f === '30days' && !canAccess30Days) {
+      setDialog({
+        visible: true,
+        type: 'info',
+        title: 'Basic Plan Feature 🔒',
+        message: '30-Day reporting and historical analytics are available on the Basic plan (₹299/mo), Advanced, and Premium plans.\n\nToday, Yesterday, and 7-Day reports remain 100% free for your daily stall operations.',
+      });
+      return;
+    }
+    if (f === 'custom' && !canAccessCustom) {
+      setDialog({
+        visible: true,
+        type: 'info',
+        title: 'Basic Plan Feature 🔒',
+        message: 'Custom date queries are available on the Basic plan (₹299/mo), Advanced, and Premium plans.\n\nToday, Yesterday, and 7-Day reports remain 100% free for your daily stall operations.',
+      });
+      return;
+    }
+    setFilter(f);
+  };
 
   const getDateRange = (f: DateFilter): { start: string; end: string; label: string } => {
     const now = new Date();
@@ -121,27 +185,37 @@ export function ReportsScreen() {
               custom: 'Custom Date',
             };
             const isActive = filter === f;
+            const isLocked = (f === '30days' && !canAccess30Days) || (f === 'custom' && !canAccessCustom);
+
             return (
               <TouchableOpacity
                 key={f}
-                onPress={() => setFilter(f)}
+                onPress={() => handleFilterPress(f)}
                 style={[
                   styles.filterPill,
                   {
                     backgroundColor: isActive ? colors.primary : colors.cardElevated,
                     borderColor: isActive ? colors.primaryDark : colors.border,
+                    opacity: isLocked ? 0.75 : 1,
                   },
                 ]}
                 activeOpacity={0.7}
               >
-                {f === 'custom' && (
+                {isLocked ? (
+                  <MaterialCommunityIcons
+                    name="lock-outline"
+                    size={12}
+                    color={isActive ? '#ffffff' : colors.textMuted}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : f === 'custom' ? (
                   <MaterialCommunityIcons
                     name="calendar"
                     size={13}
                     color={isActive ? '#ffffff' : colors.textMuted}
                     style={{ marginRight: 4 }}
                   />
-                )}
+                ) : null}
                 <Text
                   style={[
                     styles.filterText,
@@ -380,6 +454,16 @@ export function ReportsScreen() {
           </View>
         )}
       </View>
+
+      {/* Feature Gating Dialog */}
+      <AppDialog
+        visible={dialog.visible}
+        type={dialog.type}
+        title={dialog.title}
+        message={dialog.message}
+        confirmLabel="Understood"
+        onConfirm={closeDialog}
+      />
     </ScrollView>
   );
 }

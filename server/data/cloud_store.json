@@ -48,7 +48,7 @@
       "pricePerKg": 220,
       "totalAmount": 484,
       "paymentMethod": "cash",
-      "createdAt": 1794900137396
+      "createdAt": 1796901140777
     },
     "sale_sch_2": {
       "id": "sale_sch_2",
@@ -58,7 +58,7 @@
       "pricePerKg": 220,
       "totalAmount": 330,
       "paymentMethod": "upi",
-      "createdAt": 1794900137396
+      "createdAt": 1796901140777
     },
     "sale_1794836713424_usi9a": {
       "id": "sale_1794836713424_usi9a",
@@ -79,7 +79,7 @@
       "amount": 200,
       "category": "Feed / Grain",
       "description": "Organic broiler feed",
-      "createdAt": 1794900137396
+      "createdAt": 1796901140777
     },
     "exp_1794836731214_8y0iq": {
       "id": "exp_1794836731214_8y0iq",
@@ -112,7 +112,7 @@
       "chickenRate": 220,
       "closingWeightKg": 156.3,
       "closingBirds": 78,
-      "createdAt": 1794900137396
+      "createdAt": 1796901140777
     },
     "stock_2026-11-16": {
       "id": "stock_2026-11-16",
@@ -129,13 +129,13 @@
   "settings": {
     "backupEmail": "owner@chickenstall.com",
     "backupEmailEnabled": true,
-    "lastBackupTime": "2026-11-17T07:22:17.408Z",
+    "lastBackupTime": "2026-12-10T11:12:20.782Z",
     "lastBackupStatus": "success",
     "backupFrequency": "daily",
     "backupTime": "21:00",
     "backupTimezone": "Asia/Kolkata",
     "backupFormat": "json",
-    "lastBackupMessage": "Complete JSON archive (chicken_stall_backup_2026-11-17.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com.",
+    "lastBackupMessage": "Complete JSON archive (chicken_stall_backup_2026-12-10.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com.",
     "backupDayOfWeek": 0
   },
   "backupHistory": [
@@ -290,6 +290,48 @@
         "stock": 0
       },
       "message": "Complete JSON archive (chicken_stall_test_1794900137420.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1794929400673",
+      "timestamp": "2026-11-17T15:30:00.655Z",
+      "status": "success",
+      "type": "scheduled",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "3.3 KB",
+      "recordCount": {
+        "sales": 7,
+        "expenses": 2,
+        "stock": 3
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-11-17.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1796901140782",
+      "timestamp": "2026-12-10T11:12:20.782Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "3.3 KB",
+      "recordCount": {
+        "sales": 7,
+        "expenses": 2,
+        "stock": 3
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-12-10.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1796901140789",
+      "timestamp": "2026-12-10T11:12:20.789Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1796901140789.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
     }
   ]
 }

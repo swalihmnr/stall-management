@@ -1,7 +1,10 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import type { useStore } from "../hooks/useStore";
 import type { Sale, Expense } from "../types";
-import { BarChart3, Banknote, QrCode, Calendar, TrendingUp } from "lucide-react";
+import type { SignedEntitlement } from "../../shared/src/types";
+import { BarChart3, Banknote, QrCode, Calendar, TrendingUp, Lock } from "lucide-react";
+import { evaluateOfflineEntitlement } from "../../shared/src/entitlements";
+import { LS_ENTITLEMENT_KEY, getStoredPublicKey } from "../services/subscriptionApi";
 
 type StoreType = ReturnType<typeof useStore>;
 interface Props { store: StoreType; }
@@ -14,6 +17,41 @@ export function Reports({ store }: Props) {
   const { sales, expenses, today } = store;
   const [period, setPeriod] = useState<FilterPeriod>("today");
   const [customDate, setCustomDate] = useState(today);
+
+  // SaaS Entitlement state for feature gating
+  const [entitlement, setEntitlement] = useState<SignedEntitlement | null>(null);
+  const [upgradeMsg, setUpgradeMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const raw =
+      localStorage.getItem(LS_ENTITLEMENT_KEY) ||
+      localStorage.getItem("saas_cached_entitlement");
+    if (raw) {
+      try {
+        setEntitlement(JSON.parse(raw));
+      } catch {}
+    }
+  }, []);
+
+  const offlineEntitlement = useMemo(
+    () => evaluateOfflineEntitlement(entitlement, Date.now(), getStoredPublicKey() || undefined),
+    [entitlement]
+  );
+  const canAccess30Days = offlineEntitlement.canAccessFeature("date_filters_30d");
+  const canAccessCustom = offlineEntitlement.canAccessFeature("date_filters_custom");
+
+  const handlePeriodClick = (p: FilterPeriod) => {
+    if (p === "30days" && !canAccess30Days) {
+      setUpgradeMsg("30-Day reporting is available on Basic (₹299/mo), Advanced, and Premium plans. Today, Yesterday, and 7-Day reports remain 100% free.");
+      return;
+    }
+    if (p === "custom" && !canAccessCustom) {
+      setUpgradeMsg("Custom date queries are available on Basic (₹299/mo), Advanced, and Premium plans. Today, Yesterday, and 7-Day reports remain 100% free.");
+      return;
+    }
+    setUpgradeMsg(null);
+    setPeriod(p);
+  };
 
   const yesterday = useMemo(() => {
     const d = new Date();
@@ -124,28 +162,44 @@ export function Reports({ store }: Props) {
           </button>
 
           <button
-            onClick={() => setPeriod("30days")}
-            className={`text-xs px-3 py-1.5 rounded-lg font-bold transition flex-shrink-0 active:scale-95 ${
+            onClick={() => handlePeriodClick("30days")}
+            className={`text-xs px-3 py-1.5 rounded-lg font-bold transition flex-shrink-0 active:scale-95 flex items-center gap-1 ${
               period === "30days"
                 ? "bg-orange-500 text-white shadow-sm"
                 : "bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
             }`}
           >
-            30 Days
+            {!canAccess30Days && <Lock size={11} className="text-amber-500" />}
+            <span>30 Days</span>
           </button>
 
           <button
-            onClick={() => setPeriod("custom")}
+            onClick={() => handlePeriodClick("custom")}
             className={`text-xs px-3 py-1.5 rounded-lg font-bold transition flex-shrink-0 active:scale-95 flex items-center gap-1 ${
               period === "custom"
                 ? "bg-orange-500 text-white shadow-sm"
                 : "bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
             }`}
           >
-            <Calendar size={13} />
+            {!canAccessCustom ? <Lock size={11} className="text-amber-500" /> : <Calendar size={13} />}
             <span>Custom</span>
           </button>
         </div>
+
+        {upgradeMsg && (
+          <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2">
+            <Lock size={14} className="text-amber-600 dark:text-amber-400 mt-0.5 flex-shrink-0" />
+            <div className="text-xs text-amber-800 dark:text-amber-300 flex-1">
+              {upgradeMsg}
+            </div>
+            <button
+              onClick={() => setUpgradeMsg(null)}
+              className="text-xs text-amber-600 hover:text-amber-800 font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {period === "custom" && (
           <div className="pt-1.5 flex items-center gap-2">

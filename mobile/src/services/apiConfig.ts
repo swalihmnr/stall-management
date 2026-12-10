@@ -75,6 +75,34 @@ export async function getResolvedApiSecret(): Promise<string> {
   return stored || getDefaultApiSecret();
 }
 
+/**
+ * Resolves the centralized Subscription & Licensing backend URL (default port 4001).
+ * Kept cleanly separate from the shop backup/sync server so it can be deployed independently.
+ */
+export async function getSubscriptionApiUrl(): Promise<string> {
+  const explicit = (await getSetting('subscriptionApiUrl', '')).trim();
+  if (explicit) {
+    return explicit.replace(/\/$/, '');
+  }
+
+  if (process.env.EXPO_PUBLIC_SUBSCRIPTION_API_URL) {
+    return process.env.EXPO_PUBLIC_SUBSCRIPTION_API_URL.replace(/\/$/, '');
+  }
+
+  const autoHost = getAutoDetectedHost();
+  if (autoHost) {
+    return `http://${autoHost}:4001`;
+  }
+
+  // If user configured a custom LAN/tunnel apiUrl, derive port 4001 on the same host if it used :3001
+  const syncUrl = await getResolvedApiUrl();
+  if (syncUrl.includes(':3001')) {
+    return syncUrl.replace(':3001', ':4001');
+  }
+
+  return Platform.OS === 'android' ? 'http://10.0.2.2:4001' : 'http://127.0.0.1:4001';
+}
+
 export interface ConnectionTestResult {
   ok: boolean;
   message: string;

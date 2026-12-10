@@ -20,16 +20,20 @@ interface Props {
 }
 
 const ALL_FEATURES = [
-  { key: 'sales_counter', label: 'Sales Counter & Invoicing' },
-  { key: 'stock_management', label: 'Live Stock & Bird Estimates' },
-  { key: 'expenses', label: 'Expense Logger with Categories' },
-  { key: 'daily_briefing', label: 'Morning Daily Rate Briefing' },
-  { key: 'reports_basic', label: 'Basic Sales Reports' },
-  { key: 'reports_advanced', label: 'Advanced Profit & Payment Breakdown' },
-  { key: 'scheduled_backups', label: 'Automated Scheduled Email Backups' },
-  { key: 'multi_device', label: 'Multi-Device Support' },
-  { key: 'priority_support', label: 'Priority WhatsApp / Phone Support' },
-  { key: 'all', label: 'All Platform Features (Unlimited)' },
+  { key: 'sales_counter', label: 'Sales Counter & Invoicing (Free)' },
+  { key: 'stock_management', label: 'Live Stock & Bird Estimates (Free)' },
+  { key: 'expenses', label: 'Expense Logger with Categories (Free)' },
+  { key: 'daily_briefing', label: 'Morning Daily Rate Briefing (Free)' },
+  { key: 'reports_basic', label: 'Basic Sales Reports (Free)' },
+  { key: 'date_filters_30d', label: '30-Day Report Filter (Basic+)' },
+  { key: 'date_filters_custom', label: 'Custom Date Range Reports (Basic+)' },
+  { key: 'export_data', label: 'JSON Backup Export (Basic+)' },
+  { key: 'scheduled_backups', label: 'Automated Scheduled Email Backups (Basic+)' },
+  { key: 'reports_advanced', label: 'Advanced Profit & Payment Breakdown (Advanced+)' },
+  { key: 'profit_loss_analytics', label: 'Profit & Loss Margin Analytics (Advanced+)' },
+  { key: 'multi_device', label: 'Multi-Device Support (Advanced+)' },
+  { key: 'priority_support', label: 'Priority WhatsApp / Phone Support (Premium)' },
+  { key: 'all', label: 'All Platform Features (Premium)' },
 ];
 
 export function PlansModule({ plans, onRefresh }: Props) {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   CreditCard,
   Shield,
@@ -10,54 +10,99 @@ import {
   Lock,
   X,
   Loader2,
+  Store,
+  Plus,
+  Smartphone,
+  RefreshCw,
+  MailCheck,
+  Receipt,
+  Trash2,
 } from 'lucide-react';
-import {
-  SaaSPlan,
-  SignedEntitlement,
-} from '../../shared/src/types';
+import { SignedEntitlement, ShopDeviceInfo } from '../../shared/src/types';
 import { evaluateOfflineEntitlement } from '../../shared/src/entitlements';
 import { AppDialog, DialogType } from '../components/AppDialog';
+import {
+  subscriptionApi,
+  ApiPlan,
+  ShopWithSub,
+  LS_ENTITLEMENT_KEY,
+  LS_PUBLIC_KEY,
+  LS_ACCESS_TOKEN_KEY,
+  LS_REFRESH_TOKEN_KEY,
+  LS_CUSTOMER_INFO_KEY,
+  LS_ACTIVE_SHOP_KEY,
+  LS_DEVICE_CRED_KEY,
+  getOrCreateWebDeviceId,
+  getStoredPublicKey,
+} from '../services/subscriptionApi';
 
 interface Props {
   onOpenAdmin: () => void;
 }
 
-const LS_ENTITLEMENT_KEY = 'chicken_stall_cached_entitlement';
-const LS_TOKEN_KEY = 'chicken_stall_customer_token';
-const LS_CUSTOMER_INFO_KEY = 'chicken_stall_customer_info';
-
 export function Subscription({ onOpenAdmin }: Props) {
-  const [plans, setPlans] = useState<SaaSPlan[]>([]);
+  const [plans, setPlans] = useState<ApiPlan[]>([]);
   const [entitlement, setEntitlement] = useState<SignedEntitlement | null>(null);
+  const [publicKeyPem, setPublicKeyPem] = useState<string>(getStoredPublicKey());
 
-  // Customer Account Auth state
-  const [customerToken, setCustomerToken] = useState<string | null>(null);
+  // Customer account state
+  const [customerToken, setCustomerToken] = useState<string | null>(
+    localStorage.getItem(LS_ACCESS_TOKEN_KEY)
+  );
   const [customerInfo, setCustomerInfo] = useState<{
     id: string;
     name: string;
     email: string;
-    businessName: string;
-  } | null>(null);
+    verificationStatus?: string;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem(LS_CUSTOMER_INFO_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
 
-  // Auth modal state
+  // Multi-shop & License/Device/Payment state
+  const [shops, setShops] = useState<ShopWithSub[]>([]);
+  const [activeShopId, setActiveShopId] = useState<string>(
+    localStorage.getItem(LS_ACTIVE_SHOP_KEY) || ''
+  );
+  const [devices, setDevices] = useState<ShopDeviceInfo[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [syncingEntitlement, setSyncingEntitlement] = useState(false);
+
+  // Modals
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
-  const [authBusinessName, setAuthBusinessName] = useState('');
+  const [authShopName, setAuthShopName] = useState('');
   const [authPhone, setAuthPhone] = useState('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
 
-  // Checkout modal / coupon state
-  const [selectedPlan, setSelectedPlan] = useState<SaaSPlan | null>(null);
-  const [pendingPlan, setPendingPlan] = useState<SaaSPlan | null>(null);
+  // Email OTP state
+  const [otpInput, setOtpInput] = useState('');
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+
+  // Create Shop modal
+  const [showShopModal, setShowShopModal] = useState(false);
+  const [newShopName, setNewShopName] = useState('');
+  const [newShopCity, setNewShopCity] = useState('');
+  const [creatingShop, setCreatingShop] = useState(false);
+
+  // Payment Submission Modal
+  const [selectedPlan, setSelectedPlan] = useState<ApiPlan | null>(null);
+  const [pendingPlan, setPendingPlan] = useState<ApiPlan | null>(null);
   const [billingInterval, setBillingInterval] = useState<'monthly' | 'yearly'>('monthly');
   const [couponCode, setCouponCode] = useState('');
-  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'upi_manual' | 'manual_bank_transfer' | 'cash'>('upi_manual');
+  const [txReference, setTxReference] = useState('');
+  const [proofNote, setProofNote] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Standardized AppDialog state
   const [dialog, setDialog] = useState<{
     visible: boolean;
     type?: DialogType;
@@ -67,52 +112,102 @@ export function Subscription({ onOpenAdmin }: Props) {
     cancelLabel?: string;
     onConfirm?: () => void;
     onCancel?: () => void;
-    isProcessing?: boolean;
   }>({ visible: false, title: '', message: '' });
 
-  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+  const closeDialog = () => setDialog((prev) => ({ ...prev, visible: false }));
 
-  const loadSubscriptionData = async () => {
+  const loadShopDetails = useCallback(async (shopId: string) => {
+    if (!shopId) return;
+    setSyncingEntitlement(true);
     try {
-      // 1. Fetch live plans
-      const plansRes = await fetch('/api/saas/customer/plans');
-      if (plansRes.ok) {
-        const data = await plansRes.json();
-        setPlans(data.plans || []);
+      const [entRes, devRes, payRes] = await Promise.all([
+        subscriptionApi.getShopEntitlement(shopId),
+        subscriptionApi.getShopDevices(shopId),
+        subscriptionApi.getPaymentHistory(shopId),
+      ]);
+
+      if (entRes.publicKeyPem) {
+        localStorage.setItem(LS_PUBLIC_KEY, entRes.publicKeyPem);
+        setPublicKeyPem(entRes.publicKeyPem);
       }
-
-      // 2. Load cached entitlement
-      const cachedEntitlementRaw = localStorage.getItem(LS_ENTITLEMENT_KEY);
-      if (cachedEntitlementRaw) {
-        try {
-          const parsed = JSON.parse(cachedEntitlementRaw);
-          setEntitlement(parsed);
-        } catch {}
+      if (entRes.entitlement) {
+        localStorage.setItem(LS_ENTITLEMENT_KEY, JSON.stringify(entRes.entitlement));
+        setEntitlement(entRes.entitlement);
       }
+      setDevices(devRes.devices || []);
+      setPayments(payRes.payments || []);
+    } catch (err) {
+      console.warn('Could not refresh online shop license/devices (offline fallback preserved):', err);
+    } finally {
+      setSyncingEntitlement(false);
+    }
+  }, []);
 
-      // 3. Load customer session
-      const token = localStorage.getItem(LS_TOKEN_KEY);
-      setCustomerToken(token);
+  const loadSubscriptionData = useCallback(async () => {
+    // 1. Always restore cached entitlement + public key immediately for offline support
+    const rawEnt = localStorage.getItem(LS_ENTITLEMENT_KEY);
+    if (rawEnt) {
+      try {
+        setEntitlement(JSON.parse(rawEnt));
+      } catch {}
+    }
 
-      const custRaw = localStorage.getItem(LS_CUSTOMER_INFO_KEY);
-      if (custRaw) {
-        try {
-          setCustomerInfo(JSON.parse(custRaw));
-        } catch {}
+    // 2. Fetch public plans & public verification key
+    try {
+      const [plansRes, keyRes] = await Promise.all([
+        subscriptionApi.getPlans(),
+        subscriptionApi.getPublicKey(),
+      ]);
+      setPlans(plansRes.plans || []);
+      if (keyRes.publicKeyPem) {
+        localStorage.setItem(LS_PUBLIC_KEY, keyRes.publicKeyPem);
+        setPublicKeyPem(keyRes.publicKeyPem);
       }
     } catch (err) {
-      console.warn('Subscription fetch offline fallback:', err);
+      console.warn('Public plans offline:', err);
     }
-  };
+
+    // 3. If authenticated, load user profile, multi-shop list, and active shop entitlement
+    const token = localStorage.getItem(LS_ACCESS_TOKEN_KEY);
+    if (!token) return;
+
+    try {
+      const [meRes, shopsRes] = await Promise.all([
+        subscriptionApi.getMe(),
+        subscriptionApi.getShops(),
+      ]);
+      if (meRes.user) {
+        localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(meRes.user));
+        setCustomerInfo(meRes.user);
+      }
+      const list = shopsRes.shops || [];
+      setShops(list);
+
+      const resolvedShopId =
+        list.find((s) => s.shop._id === localStorage.getItem(LS_ACTIVE_SHOP_KEY))?.shop._id ||
+        list[0]?.shop._id ||
+        '';
+      if (resolvedShopId) {
+        localStorage.setItem(LS_ACTIVE_SHOP_KEY, resolvedShopId);
+        setActiveShopId(resolvedShopId);
+        await loadShopDetails(resolvedShopId);
+      }
+    } catch (err) {
+      console.warn('Authenticated sync failed (offline fallback preserved):', err);
+    }
+  }, [loadShopDetails]);
 
   useEffect(() => {
     loadSubscriptionData();
-  }, []);
+  }, [loadSubscriptionData]);
 
-  const offlineStatus = evaluateOfflineEntitlement(entitlement);
+  const offlineStatus = evaluateOfflineEntitlement(
+    entitlement,
+    Date.now(),
+    publicKeyPem || undefined
+  );
 
-  // ── Authentication Operations ──────────────────────────────────────────────
-
+  // ── Authentication ──────────────────────────────────────────────────────────
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!authEmail.trim() || !authPassword.trim()) {
@@ -120,19 +215,19 @@ export function Subscription({ onOpenAdmin }: Props) {
         visible: true,
         type: 'warning',
         title: 'Credentials Required',
-        message: 'Please provide both an email and password.',
+        message: 'Please provide both email and password.',
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
       return;
     }
 
-    if (authMode === 'register' && (!authName.trim() || !authBusinessName.trim())) {
+    if (authMode === 'register' && (!authName.trim() || !authShopName.trim())) {
       setDialog({
         visible: true,
         type: 'warning',
         title: 'Details Required',
-        message: 'Please enter your name and stall name for registration.',
+        message: 'Please enter your name and primary shop name.',
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -141,55 +236,40 @@ export function Subscription({ onOpenAdmin }: Props) {
 
     setIsAuthSubmitting(true);
     try {
-      const endpoint = authMode === 'login'
-        ? '/api/saas/customer/login'
-        : '/api/saas/customer/register';
+      const data =
+        authMode === 'login'
+          ? await subscriptionApi.login({
+              email: authEmail.trim(),
+              password: authPassword,
+              deviceIdentifier: getOrCreateWebDeviceId(),
+            })
+          : await subscriptionApi.register({
+              name: authName.trim(),
+              email: authEmail.trim(),
+              password: authPassword,
+              phone: authPhone.trim(),
+              shopName: authShopName.trim(),
+            });
 
-      const payload = authMode === 'login'
-        ? { email: authEmail.trim(), password: authPassword }
-        : {
-            name: authName.trim(),
-            businessName: authBusinessName.trim(),
-            email: authEmail.trim(),
-            password: authPassword,
-            phone: authPhone.trim(),
-          };
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Authentication failed');
-
-      localStorage.setItem(LS_TOKEN_KEY, data.token);
-      localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(data.customer));
-      setCustomerToken(data.token);
-      setCustomerInfo(data.customer);
-
+      localStorage.setItem(LS_ACCESS_TOKEN_KEY, data.tokens.accessToken);
+      localStorage.setItem(LS_REFRESH_TOKEN_KEY, data.tokens.refreshToken);
+      localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(data.user));
+      setCustomerToken(data.tokens.accessToken);
+      setCustomerInfo(data.user);
       setShowAuthModal(false);
+
+      await loadSubscriptionData();
 
       if (pendingPlan) {
         setSelectedPlan(pendingPlan);
         setPendingPlan(null);
-      } else {
-        setDialog({
-          visible: true,
-          type: 'success',
-          title: 'Account Connected',
-          message: `Logged in as ${data.customer.email}. Your local stall data is linked.`,
-          confirmLabel: 'OK',
-          onConfirm: closeDialog,
-        });
       }
     } catch (err: any) {
       setDialog({
         visible: true,
         type: 'error',
         title: 'Authentication Error',
-        message: err.message || 'Could not verify account',
+        message: err.message || 'Authentication failed',
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -202,56 +282,206 @@ export function Subscription({ onOpenAdmin }: Props) {
     setDialog({
       visible: true,
       type: 'confirm',
-      title: 'Sign Out Account?',
-      message: 'Signing out disconnects your cloud account from this browser. All local sales, expenses, and inventory data remain 100% intact in your local database.',
+      title: 'Sign Out Cloud Licensing?',
+      message: 'Local IndexedDB sales, stock, and expenses remain 100% safe and editable in Free Plan mode.',
       confirmLabel: 'Sign Out',
       cancelLabel: 'Stay Signed In',
       onCancel: closeDialog,
-      onConfirm: () => {
+      onConfirm: async () => {
         closeDialog();
-        localStorage.removeItem(LS_TOKEN_KEY);
+        await subscriptionApi.logout();
+        localStorage.removeItem(LS_ACCESS_TOKEN_KEY);
+        localStorage.removeItem(LS_REFRESH_TOKEN_KEY);
         localStorage.removeItem(LS_CUSTOMER_INFO_KEY);
+        localStorage.removeItem(LS_ACTIVE_SHOP_KEY);
         setCustomerToken(null);
         setCustomerInfo(null);
+        setShops([]);
+        setDevices([]);
+        setPayments([]);
       },
     });
   };
 
-  // ── Plan Selection & Purchase Flow ─────────────────────────────────────────
+  // ── OTP Email Verification ──────────────────────────────────────────────────
+  const handleRequestOtp = async () => {
+    setOtpLoading(true);
+    try {
+      const res = await subscriptionApi.requestOtp();
+      setDevOtpHint(res.devOtp || null);
+      setDialog({
+        visible: true,
+        type: 'info',
+        title: 'Verification Code Sent',
+        message: res.devOtp
+          ? `${res.message}\n\nDevelopment OTP: ${res.devOtp}`
+          : res.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } catch (err: any) {
+      setDialog({
+        visible: true,
+        type: 'error',
+        title: 'OTP Error',
+        message: err.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } finally {
+      setOtpLoading(false);
+    }
+  };
 
-  const handleSelectPlan = (plan: SaaSPlan) => {
-    const isPaid = (plan.monthlyPrice ?? 0) > 0 || (plan.yearlyPrice ?? 0) > 0;
+  const handleConfirmOtp = async () => {
+    if (!otpInput.trim()) return;
+    setOtpLoading(true);
+    try {
+      await subscriptionApi.confirmOtp(otpInput.trim());
+      setOtpInput('');
+      setDevOtpHint(null);
+      await loadSubscriptionData();
+      setDialog({
+        visible: true,
+        type: 'success',
+        title: 'Email Verified',
+        message: 'Your email is verified. You can now submit subscription payments for your shops.',
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } catch (err: any) {
+      setDialog({
+        visible: true,
+        type: 'error',
+        title: 'Verification Failed',
+        message: err.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  // ── Multi-Shop Actions ──────────────────────────────────────────────────────
+  const handleCreateShop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newShopName.trim()) return;
+    setCreatingShop(true);
+    try {
+      const created = await subscriptionApi.createShop({
+        name: newShopName.trim(),
+        address: { city: newShopCity.trim() },
+      });
+      setShowShopModal(false);
+      setNewShopName('');
+      setNewShopCity('');
+      localStorage.setItem(LS_ACTIVE_SHOP_KEY, created.shop._id);
+      setActiveShopId(created.shop._id);
+      await loadSubscriptionData();
+    } catch (err: any) {
+      setDialog({
+        visible: true,
+        type: 'error',
+        title: 'Shop Creation Failed',
+        message: err.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } finally {
+      setCreatingShop(false);
+    }
+  };
+
+  const handleSwitchShop = async (shopId: string) => {
+    setActiveShopId(shopId);
+    localStorage.setItem(LS_ACTIVE_SHOP_KEY, shopId);
+    await loadShopDetails(shopId);
+  };
+
+  // ── Device Activation & Deactivation ────────────────────────────────────────
+  const handleActivateCurrentDevice = async () => {
+    if (!activeShopId) return;
+    try {
+      const res = await subscriptionApi.activateDevice({
+        shopId: activeShopId,
+        deviceIdentifier: getOrCreateWebDeviceId(),
+        deviceName: `Web Browser (${navigator.platform || 'Desktop'})`,
+        platform: 'web',
+      });
+      if (res.deviceCredential) {
+        localStorage.setItem(LS_DEVICE_CRED_KEY, res.deviceCredential);
+      }
+      await loadShopDetails(activeShopId);
+      setDialog({
+        visible: true,
+        type: 'success',
+        title: 'Device Activated',
+        message: `Registered under shop license (${res.activeCount}/${res.maxDevices} devices used).`,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    } catch (err: any) {
+      setDialog({
+        visible: true,
+        type: 'error',
+        title: 'Device Limit / Error',
+        message: err.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    }
+  };
+
+  const handleDeactivateDevice = async (deviceId: string) => {
+    try {
+      await subscriptionApi.deactivateDevice(deviceId);
+      await loadShopDetails(activeShopId);
+    } catch (err: any) {
+      setDialog({
+        visible: true,
+        type: 'error',
+        title: 'Deactivation Failed',
+        message: err.message,
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+    }
+  };
+
+  // ── Plan Selection & Verified Payment Submission ────────────────────────────
+  const handleSelectPlan = (plan: ApiPlan) => {
+    const isPaid = plan.pricing.monthly > 0 || plan.pricing.yearly > 0;
     if (isPaid && !customerToken) {
       setPendingPlan(plan);
       setShowAuthModal(true);
       return;
     }
-
-    setSelectedPlan(plan);
-    setCouponFeedback(null);
-    setCouponCode('');
-  };
-
-  const handleApplyCoupon = () => {
-    const trimmed = couponCode.trim().toUpperCase();
-    if (trimmed === 'WELCOME50') {
-      setCouponFeedback('✓ 50% discount will be applied');
-    } else if (trimmed === 'STALL100') {
-      setCouponFeedback('✓ ₹100 flat discount will be applied');
-    } else if (trimmed) {
-      setCouponFeedback('✗ Invalid coupon code');
-    } else {
-      setCouponFeedback(null);
-    }
-  };
-
-  const handleCompleteOrder = async () => {
-    if (!selectedPlan || !customerToken) {
+    if (isPaid && customerInfo?.verificationStatus !== 'verified') {
       setDialog({
         visible: true,
         type: 'warning',
-        title: 'Account Required',
-        message: 'Please sign in or create an account to activate a paid subscription.',
+        title: 'Email Verification Required',
+        message: 'Please verify your email address using the OTP banner above before upgrading a paid subscription.',
+        confirmLabel: 'OK',
+        onConfirm: closeDialog,
+      });
+      return;
+    }
+    setSelectedPlan(plan);
+    setTxReference('');
+    setProofNote('');
+    setCouponCode('');
+  };
+
+  const handleSubmitPayment = async () => {
+    if (!selectedPlan || !activeShopId) return;
+    if (txReference.trim().length < 3) {
+      setDialog({
+        visible: true,
+        type: 'warning',
+        title: 'Transaction Reference Required',
+        message: 'Enter your UPI UTR or bank transfer reference number (minimum 3 characters).',
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -260,69 +490,35 @@ export function Subscription({ onOpenAdmin }: Props) {
 
     setIsProcessing(true);
     try {
-      // 1. Create order on backend
-      const checkoutRes = await fetch('/api/saas/customer/subscription/checkout', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${customerToken}`,
-        },
-        body: JSON.stringify({
-          planId: selectedPlan.id,
-          billingInterval,
-          couponCode: couponCode.trim().toUpperCase(),
-        }),
+      const idempotencyKey = `web_${activeShopId}_${selectedPlan._id}_${Date.now()}`;
+      const res = await subscriptionApi.submitManualPayment({
+        shopId: activeShopId,
+        planId: selectedPlan._id,
+        billingInterval,
+        transactionReference: txReference.trim(),
+        method: paymentMethod,
+        proofNote: proofNote.trim() || undefined,
+        couponCode: couponCode.trim() || undefined,
+        idempotencyKey,
       });
 
-      const checkoutData = await checkoutRes.json();
-      if (!checkoutRes.ok) throw new Error(checkoutData.error || 'Failed to initialize order');
-
-      // 2. Perform backend payment verification & signature generation
-      const verifyRes = await fetch('/api/saas/customer/subscription/verify-payment', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${customerToken}`,
-        },
-        body: JSON.stringify({
-          orderId: checkoutData.order.orderId,
-          razorpayPaymentId: `pay_web_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          razorpaySignature: 'server_verified_sig',
-          planId: selectedPlan.id,
-          billingInterval,
-          amount: checkoutData.finalAmount,
-          couponCode: couponCode.trim().toUpperCase(),
-        }),
-      });
-
-      const verifyData = await verifyRes.json();
-      if (!verifyRes.ok) throw new Error(verifyData.error || 'Payment verification failed');
-
-      // 3. Cryptographically signed HMAC-SHA256 entitlement received from backend
-      const verifiedEntitlement: SignedEntitlement = verifyData.entitlement;
-      if (!verifiedEntitlement || !verifiedEntitlement.signature) {
-        throw new Error('Server did not return a valid signed entitlement');
-      }
-
-      // 4. Save verified signed entitlement locally
-      localStorage.setItem(LS_ENTITLEMENT_KEY, JSON.stringify(verifiedEntitlement));
-      setEntitlement(verifiedEntitlement);
       setSelectedPlan(null);
+      await loadShopDetails(activeShopId);
 
       setDialog({
         visible: true,
         type: 'success',
-        title: 'Subscription Activated! 🎉',
-        message: `Your stall is now active on ${selectedPlan.name}!\n\nA cryptographic offline entitlement has been stored in your browser. All business features are fully active.`,
-        confirmLabel: 'Great!',
+        title: 'Payment Submitted for Approval',
+        message: `Receipt ${res.payment.receiptNumber} recorded.\n\nYour subscription status is now 'payment_submitted' and will activate as soon as an administrator verifies the payment.`,
+        confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
     } catch (err: any) {
       setDialog({
         visible: true,
         type: 'error',
-        title: 'Activation Failed',
-        message: err.message || 'Payment or subscription verification failed',
+        title: 'Submission Failed',
+        message: err.message,
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -331,42 +527,51 @@ export function Subscription({ onOpenAdmin }: Props) {
     }
   };
 
+  const getBadgeStyle = () => {
+    if (offlineStatus.status === 'active' || offlineStatus.status === 'free_tier') {
+      return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30';
+    }
+    if (offlineStatus.status === 'grace_period') {
+      return 'bg-amber-500/10 text-amber-500 border-amber-500/30';
+    }
+    return 'bg-red-500/10 text-red-500 border-red-500/30';
+  };
+
   return (
-    <div className="space-y-4 pb-12">
-      {/* Page Header */}
+    <div className="space-y-5 pb-4 max-w-md mx-auto">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+          <h1 className="text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <CreditCard size={20} className="text-orange-500" />
-            <span>Plan & Subscription</span>
+            <span>Subscription &amp; License</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Commercial SaaS license, offline entitlements, and cloud sync
+            Centralized Licensing • Local Offline Data Preserved
           </p>
         </div>
 
-        {/* Admin Dashboard shortcut */}
         <button
           onClick={onOpenAdmin}
-          className="text-xs font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-100 dark:hover:bg-orange-900/40 px-3 py-1.5 rounded-xl border border-orange-200 dark:border-orange-800 transition flex items-center gap-1"
+          className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition"
         >
-          <Shield size={13} />
-          <span>Admin Portal</span>
+          <Shield size={13} className="text-orange-500" />
+          <span>Admin</span>
         </button>
       </div>
 
-      {/* Account Session Status Bar */}
-      <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-2.5">
-          <div className={`p-2 rounded-xl ${customerToken ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400' : 'bg-slate-200 dark:bg-slate-800 text-slate-500'}`}>
-            <User size={16} />
+      {/* Account Status */}
+      <div className="card p-3.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`p-2 rounded-xl ${customerToken ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+            <User size={18} />
           </div>
-          <div>
-            <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-              {customerToken && customerInfo ? customerInfo.businessName : 'Anonymous (Free Tier Mode)'}
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+              {customerToken && customerInfo ? customerInfo.name : 'Anonymous (Free Plan Mode)'}
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {customerToken && customerInfo ? customerInfo.email : 'No account needed for daily local operations'}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {customerToken && customerInfo ? customerInfo.email : 'No login needed for local shop operations'}
             </p>
           </div>
         </div>
@@ -374,9 +579,9 @@ export function Subscription({ onOpenAdmin }: Props) {
         {customerToken ? (
           <button
             onClick={handleLogout}
-            className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 transition flex items-center gap-1"
+            className="text-xs text-red-500 hover:bg-red-500/10 px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 shrink-0"
           >
-            <LogOut size={13} />
+            <LogOut size={14} />
             <span>Sign Out</span>
           </button>
         ) : (
@@ -385,357 +590,400 @@ export function Subscription({ onOpenAdmin }: Props) {
               setAuthMode('login');
               setShowAuthModal(true);
             }}
-            className="text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 px-3 py-1.5 rounded-xl transition shadow-sm"
+            className="px-3 py-1.5 bg-orange-600 text-white rounded-xl text-xs font-bold shrink-0"
           >
-            Sign In / Register
+            Sign In
           </button>
         )}
       </div>
 
-      {/* 1. Active Entitlement Card */}
-      <div className="card border-slate-200 dark:border-slate-800 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-orange-100 dark:bg-orange-950/50 rounded-2xl text-orange-600 dark:text-orange-400">
-              <ShieldCheck size={24} />
+      {/* Email Verification Banner (if signed in & unverified) */}
+      {customerToken && customerInfo && customerInfo.verificationStatus !== 'verified' && (
+        <div className="card p-3.5 border border-amber-500/40 bg-amber-500/5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+              <MailCheck size={16} />
+              <span className="text-xs font-bold">Verify your email to unlock paid upgrades</span>
+            </div>
+            <button
+              onClick={handleRequestOtp}
+              disabled={otpLoading}
+              className="px-2.5 py-1 bg-amber-600 text-white rounded-lg text-[11px] font-bold"
+            >
+              {otpLoading ? 'Sending...' : 'Send OTP'}
+            </button>
+          </div>
+          {devOtpHint && (
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+              Dev OTP: <strong>{devOtpHint}</strong>
+            </p>
+          )}
+          <div className="flex gap-2">
+            <input
+              type="text"
+              maxLength={6}
+              value={otpInput}
+              onChange={(e) => setOtpInput(e.target.value)}
+              placeholder="Enter 6-digit OTP"
+              className="input text-xs py-1.5 flex-1 font-mono"
+            />
+            <button
+              onClick={handleConfirmOtp}
+              disabled={otpLoading || otpInput.trim().length !== 6}
+              className="px-3 py-1.5 bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-xs font-bold"
+            >
+              Verify
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Shop Selector */}
+      {customerToken && (
+        <div className="card p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Store size={14} className="text-orange-500" />
+              <span>Your Shops ({shops.length})</span>
+            </span>
+            <button
+              onClick={() => setShowShopModal(true)}
+              className="text-[11px] font-bold text-orange-500 flex items-center gap-1"
+            >
+              <Plus size={13} />
+              <span>Add Shop</span>
+            </button>
+          </div>
+
+          {shops.length > 0 ? (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {shops.map(({ shop, subscription }) => (
+                <button
+                  key={shop._id}
+                  onClick={() => handleSwitchShop(shop._id)}
+                  className={`px-3 py-2 rounded-xl border text-left shrink-0 transition ${
+                    activeShopId === shop._id
+                      ? 'border-orange-500 bg-orange-500/10'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50'
+                  }`}
+                >
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{shop.name}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {subscription?.planName || 'Free'} • {subscription?.status || 'active'}
+                  </p>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">No shop registered yet. Add a shop to bind a license.</p>
+          )}
+        </div>
+      )}
+
+      {/* Signed Offline Entitlement & License Card */}
+      <div className="card p-4 border-2 border-slate-200 dark:border-slate-700/80 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2.5 rounded-xl bg-orange-500/10 text-orange-500">
+              <ShieldCheck size={20} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  {entitlement ? entitlement.planName : 'Free Plan (Active)'}
-                </h2>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                  offlineStatus.status === 'active' || offlineStatus.status === 'free_tier'
-                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                    : offlineStatus.status === 'grace_period'
-                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-                    : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
-                }`}>
-                  {offlineStatus.status.toUpperCase().replace('_', ' ')}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <h2 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                {entitlement?.planName || 'Free Plan (Offline Ready)'}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {offlineStatus.message}
               </p>
             </div>
           </div>
-
-          {entitlement && (
-            <div className="text-right">
-              <span className="text-[10px] text-slate-400 block uppercase font-semibold">Valid Until</span>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                {new Date(entitlement.expiresAt).toLocaleDateString()}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Local-first architecture note */}
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40 text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed flex items-center gap-2">
-          <CheckCircle2 size={16} className="text-emerald-600 flex-shrink-0" />
-          <span>
-            <strong>Local Data Protected:</strong> All sales, expenses, and inventory data remain stored directly on your computer in IndexedDB. Your records will never be locked or deleted regardless of subscription status.
+          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase shrink-0 ${getBadgeStyle()}`}>
+            {offlineStatus.status.replace('_', ' ')}
           </span>
         </div>
+
+        {entitlement && (
+          <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 dark:bg-slate-900/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div>
+              <span className="text-slate-400 block">License Key</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                {entitlement.licenseKey || entitlement.id.slice(0, 14)}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400 block">RS256 Signature</span>
+              <span className={`font-bold ${offlineStatus.signatureValid ? 'text-emerald-500' : 'text-red-500'}`}>
+                {offlineStatus.signatureValid ? '✓ Verified Offline' : '✗ Invalid'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {activeShopId && (
+          <button
+            onClick={() => loadShopDetails(activeShopId)}
+            disabled={syncingEntitlement}
+            className="w-full py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+          >
+            <RefreshCw size={13} className={syncingEntitlement ? 'animate-spin' : ''} />
+            <span>{syncingEntitlement ? 'Refreshing License...' : 'Refresh License & Entitlement'}</span>
+          </button>
+        )}
       </div>
 
-      {/* 2. Available Plan Catalog */}
+      {/* Plans Catalog */}
       <div className="space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-          Available Subscription Plans
-        </h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+            <Sparkles size={15} className="text-orange-500" />
+            <span>Subscription Plans</span>
+          </h3>
+          <span className="text-[11px] text-slate-500">MongoDB Centralized Catalog</span>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="space-y-3">
           {plans.map((plan) => {
-            const isCurrent = entitlement?.planId === plan.id;
-            const isPaid = (plan.monthlyPrice ?? 0) > 0 || (plan.yearlyPrice ?? 0) > 0;
+            const isCurrent = entitlement?.planId === plan._id || (!entitlement && plan.slug === 'free');
+            const isPaid = plan.pricing.monthly > 0 || plan.pricing.yearly > 0;
 
             return (
               <div
-                key={plan.id}
-                className={`card flex flex-col justify-between border-2 transition ${
-                  isCurrent
-                    ? 'border-orange-500 bg-orange-50/20 dark:bg-orange-950/10'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                key={plan._id}
+                className={`card p-4 space-y-3 border-2 transition ${
+                  isCurrent ? 'border-orange-500' : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">{plan.name}</h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
-                        {plan.description}
-                      </p>
-                    </div>
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">{plan.name}</h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{plan.description}</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Up to {plan.deviceLimit} device(s)</p>
                   </div>
-
-                  <div className="py-1">
-                    <span className="text-2xl font-black text-slate-900 dark:text-slate-100">
-                      {isPaid ? `₹${plan.monthlyPrice}` : 'Free'}
+                  <div className="text-right">
+                    <span className="text-base font-black text-orange-500">
+                      {isPaid ? `₹${plan.pricing.monthly}` : 'Free'}
                     </span>
-                    {isPaid && <span className="text-xs text-slate-500 dark:text-slate-400"> / month</span>}
-                  </div>
-
-                  <div className="space-y-1.5 border-t border-slate-100 dark:border-slate-800 pt-2.5 text-xs text-slate-600 dark:text-slate-300">
-                    {(plan.features || []).map((feat, idx) => (
-                      <div key={idx} className="flex items-center gap-1.5">
-                        <CheckCircle2 size={13} className="text-emerald-500 flex-shrink-0" />
-                        <span className="truncate capitalize">{feat.replace(/_/g, ' ')}</span>
-                      </div>
-                    ))}
+                    {isPaid && <span className="text-[10px] text-slate-400 block">/month</span>}
                   </div>
                 </div>
 
-                <div className="pt-4 mt-2">
-                  <button
-                    disabled={isCurrent}
-                    onClick={() => handleSelectPlan(plan)}
-                    className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                      isCurrent
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
-                        : 'bg-orange-600 hover:bg-orange-700 text-white shadow-sm'
-                    }`}
-                  >
-                    {isCurrent ? (
-                      <span>Current Plan</span>
-                    ) : isPaid ? (
-                      <>
-                        <Sparkles size={13} />
-                        <span>Select Plan</span>
-                      </>
-                    ) : (
-                      <span>Free Plan</span>
-                    )}
-                  </button>
+                <div className="grid grid-cols-1 gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  {plan.features.slice(0, 6).map((feat) => (
+                    <div key={feat} className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
+                      <span className="capitalize">{feat.replace(/_/g, ' ')}</span>
+                    </div>
+                  ))}
                 </div>
+
+                <button
+                  onClick={() => handleSelectPlan(plan)}
+                  disabled={isCurrent}
+                  className={`w-full py-2.5 rounded-xl font-bold text-xs transition ${
+                    isCurrent
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
+                      : 'bg-orange-600 hover:bg-orange-500 text-white shadow-sm'
+                  }`}
+                >
+                  {isCurrent ? 'Current Plan' : isPaid ? 'Select & Submit Payment' : 'Free Offline Plan'}
+                </button>
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* ── Auth Modal (Sign In / Register) ──────────────────────────────── */}
-      {showAuthModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-sm w-full space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Lock size={16} className="text-orange-500" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {authMode === 'login' ? 'Sign In to Account' : 'Register Stall Account'}
-                </h3>
+      {/* Devices Section (when signed in + shop selected) */}
+      {customerToken && activeShopId && (
+        <div className="card p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Smartphone size={14} className="text-blue-500" />
+              <span>Activated Devices ({devices.filter((d) => d.status === 'active').length}/{entitlement?.maxDevices || 1})</span>
+            </h3>
+            <button
+              onClick={handleActivateCurrentDevice}
+              className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold"
+            >
+              Activate This Browser
+            </button>
+          </div>
+          {devices.length === 0 ? (
+            <p className="text-[11px] text-slate-500">No devices activated for this shop yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {devices.map((d) => (
+                <div key={d._id || d.deviceIdentifier} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-900/50 text-xs">
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-200">{d.deviceName}</p>
+                    <p className="text-[10px] text-slate-400">{d.platform} • {d.status}</p>
+                  </div>
+                  {d.status === 'active' && d._id && (
+                    <button
+                      onClick={() => handleDeactivateDevice(d._id!)}
+                      className="text-red-500 hover:bg-red-500/10 p-1.5 rounded-lg"
+                      title="Deactivate Device"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Payment History Section */}
+      {customerToken && payments.length > 0 && (
+        <div className="card p-4 space-y-2.5">
+          <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+            <Receipt size={14} className="text-emerald-500" />
+            <span>Payment History</span>
+          </h3>
+          <div className="space-y-2">
+            {payments.slice(0, 8).map((p) => (
+              <div key={p._id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between">
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-slate-100">{p.planName} (₹{p.amount})</p>
+                  <p className="text-[10px] text-slate-400 font-mono">{p.receiptNumber} • Ref: {p.transactionReference}</p>
+                  {p.rejectionReason && (
+                    <p className="text-[10px] text-red-500 mt-0.5">Reason: {p.rejectionReason}</p>
+                  )}
+                </div>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800">
+                  {p.status}
+                </span>
               </div>
-              <button
-                onClick={() => setShowAuthModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg"
-              >
-                <X size={16} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Auth Modal */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Lock size={15} className="text-orange-500" />
+                <span>{authMode === 'login' ? 'Sign In Account' : 'Create Owner & Shop'}</span>
+              </h3>
+              <button onClick={() => setShowAuthModal(false)} className="text-slate-400">
+                <X size={18} />
               </button>
             </div>
 
-            <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl gap-1">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
               <button
                 type="button"
                 onClick={() => setAuthMode('login')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${
-                  authMode === 'login'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
+                className={`py-1.5 rounded-lg text-xs font-bold ${authMode === 'login' ? 'bg-orange-600 text-white' : 'text-slate-500'}`}
               >
                 Sign In
               </button>
               <button
                 type="button"
                 onClick={() => setAuthMode('register')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${
-                  authMode === 'register'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
+                className={`py-1.5 rounded-lg text-xs font-bold ${authMode === 'register' ? 'bg-orange-600 text-white' : 'text-slate-500'}`}
               >
-                Create Account
+                Register
               </button>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-2.5">
+            <form onSubmit={handleAuthSubmit} className="space-y-3 text-xs">
               {authMode === 'register' && (
                 <>
-                  <div>
-                    <label className="label">Owner Name *</label>
-                    <input
-                      type="text"
-                      className="input text-xs"
-                      placeholder="e.g. Mohammed Swalih"
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Stall / Business Name *</label>
-                    <input
-                      type="text"
-                      className="input text-xs"
-                      placeholder="e.g. Royal Chicken Center"
-                      value={authBusinessName}
-                      onChange={(e) => setAuthBusinessName(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Phone (optional)</label>
-                    <input
-                      type="tel"
-                      className="input text-xs"
-                      placeholder="e.g. 9876543210"
-                      value={authPhone}
-                      onChange={(e) => setAuthPhone(e.target.value)}
-                    />
-                  </div>
+                  <input type="text" placeholder="Owner Full Name *" value={authName} onChange={(e) => setAuthName(e.target.value)} className="input text-xs" required />
+                  <input type="text" placeholder="Primary Shop Name *" value={authShopName} onChange={(e) => setAuthShopName(e.target.value)} className="input text-xs" required />
+                  <input type="tel" placeholder="Phone Number" value={authPhone} onChange={(e) => setAuthPhone(e.target.value)} className="input text-xs" />
                 </>
               )}
+              <input type="email" placeholder="Email Address *" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} className="input text-xs" required />
+              <input type="password" placeholder="Password (min 8 chars) *" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className="input text-xs" required />
 
-              <div>
-                <label className="label">Email Address *</label>
-                <input
-                  type="email"
-                  className="input text-xs"
-                  placeholder="owner@chickenstall.com"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label className="label">Password *</label>
-                <input
-                  type="password"
-                  className="input text-xs"
-                  placeholder="••••••••"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isAuthSubmitting}
-                className="w-full btn-primary text-xs py-2.5 mt-2 flex items-center justify-center gap-1.5"
-              >
+              <button type="submit" disabled={isAuthSubmitting} className="w-full py-2.5 bg-orange-600 text-white rounded-xl font-bold flex items-center justify-center gap-2">
                 {isAuthSubmitting && <Loader2 size={14} className="animate-spin" />}
-                <span>{authMode === 'login' ? 'Sign In & Continue' : 'Register & Continue'}</span>
+                <span>{authMode === 'login' ? 'Sign In' : 'Create Account & Shop'}</span>
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* ── Order Confirmation / Checkout Modal ────────────────────────────── */}
+      {/* Add Shop Modal */}
+      {showShopModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+              <h3 className="font-bold text-sm">Register New Shop</h3>
+              <button onClick={() => setShowShopModal(false)}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateShop} className="space-y-3 text-xs">
+              <input type="text" placeholder="Shop Name *" value={newShopName} onChange={(e) => setNewShopName(e.target.value)} className="input text-xs" required />
+              <input type="text" placeholder="City / Location" value={newShopCity} onChange={(e) => setNewShopCity(e.target.value)} className="input text-xs" />
+              <button type="submit" disabled={creatingShop} className="w-full py-2.5 bg-orange-600 text-white rounded-xl font-bold">
+                {creatingShop ? 'Creating...' : 'Create Shop'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Submission Modal (Admin Verified Activation) */}
       {selectedPlan && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-sm w-full space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <CreditCard size={16} className="text-orange-500" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Confirm Subscription Order
-                </h3>
-              </div>
-              <button
-                onClick={() => setSelectedPlan(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg"
-              >
-                <X size={16} />
-              </button>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+              <h3 className="font-bold text-sm">Submit Payment for {selectedPlan.name}</h3>
+              <button onClick={() => setSelectedPlan(null)}><X size={18} /></button>
             </div>
 
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl space-y-1">
-              <div className="flex justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
-                <span>Plan:</span>
-                <span className="text-orange-600 dark:text-orange-400">{selectedPlan.name}</span>
-              </div>
-              <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Billing Interval:</span>
-                <span className="capitalize">{billingInterval}</span>
-              </div>
-            </div>
-
-            {/* Billing Interval Toggle */}
-            <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl gap-1">
-              <button
-                type="button"
-                onClick={() => setBillingInterval('monthly')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${
-                  billingInterval === 'monthly'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                Monthly (₹{selectedPlan.monthlyPrice}/mo)
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillingInterval('yearly')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${
-                  billingInterval === 'yearly'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                Yearly (₹{selectedPlan.yearlyPrice}/yr)
-              </button>
-            </div>
-
-            {/* Coupon Code Input */}
-            <div className="space-y-1.5">
-              <label className="label">Promo / Coupon Code</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="e.g. WELCOME50"
-                  className="input text-xs uppercase"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value)}
-                />
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleApplyCoupon}
-                  className="btn-secondary text-xs px-3"
+                  onClick={() => setBillingInterval('monthly')}
+                  className={`py-2 px-3 rounded-xl font-bold border ${billingInterval === 'monthly' ? 'bg-orange-600 text-white border-orange-600' : 'border-slate-300 dark:border-slate-700'}`}
                 >
-                  Apply
+                  Monthly (₹{selectedPlan.pricing.monthly})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingInterval('yearly')}
+                  className={`py-2 px-3 rounded-xl font-bold border ${billingInterval === 'yearly' ? 'bg-orange-600 text-white border-orange-600' : 'border-slate-300 dark:border-slate-700'}`}
+                >
+                  Yearly (₹{selectedPlan.pricing.yearly})
                 </button>
               </div>
-              {couponFeedback && (
-                <p className={`text-[11px] font-bold mt-1 ${couponFeedback.startsWith('✓') ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  {couponFeedback}
-                </p>
-              )}
-            </div>
 
-            {/* Order Action Buttons */}
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSelectedPlan(null)}
-                disabled={isProcessing}
-                className="flex-1 btn-secondary text-xs py-2.5"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleCompleteOrder}
-                disabled={isProcessing}
-                className="flex-1 btn-primary text-xs py-2.5 flex items-center justify-center gap-1.5"
-              >
-                {isProcessing && <Loader2 size={14} className="animate-spin" />}
-                <span>Confirm & Activate</span>
-              </button>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['upi_manual', 'manual_bank_transfer', 'cash'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentMethod(m)}
+                    className={`py-1.5 rounded-lg font-bold border ${paymentMethod === m ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'border-slate-300 dark:border-slate-700'}`}
+                  >
+                    {m === 'upi_manual' ? 'UPI' : m === 'manual_bank_transfer' ? 'Bank' : 'Cash'}
+                  </button>
+                ))}
+              </div>
+
+              <input type="text" placeholder="Transaction ID / UTR Number *" value={txReference} onChange={(e) => setTxReference(e.target.value)} className="input text-xs font-mono" />
+              <input type="text" placeholder="Coupon Code (optional)" value={couponCode} onChange={(e) => setCouponCode(e.target.value)} className="input text-xs uppercase" />
+              <textarea placeholder="Payment note (optional)" value={proofNote} onChange={(e) => setProofNote(e.target.value)} className="input text-xs" rows={2} />
+
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button type="button" onClick={() => setSelectedPlan(null)} className="py-2 bg-slate-100 dark:bg-slate-700 rounded-xl font-bold">Cancel</button>
+                <button type="button" onClick={handleSubmitPayment} disabled={isProcessing} className="py-2 bg-orange-600 text-white rounded-xl font-bold">
+                  {isProcessing ? 'Submitting...' : 'Submit for Review'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Standardized AppDialog */}
       <AppDialog
         visible={dialog.visible}
         type={dialog.type}
@@ -745,7 +993,6 @@ export function Subscription({ onOpenAdmin }: Props) {
         cancelLabel={dialog.cancelLabel}
         onConfirm={dialog.onConfirm}
         onCancel={dialog.onCancel}
-        isProcessing={dialog.isProcessing}
       />
     </div>
   );

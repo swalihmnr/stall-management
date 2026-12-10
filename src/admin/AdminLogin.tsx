@@ -25,7 +25,7 @@ export function AdminLogin({ onSuccess, onBackToApp }: Props) {
     setError(null);
     try {
       const res = await adminApi.login(email, password);
-      setAdminToken(res.token);
+      setAdminToken(res.token, res.refreshToken);
       onSuccess(res.admin);
     } catch (err: any) {
       setError(err.message || 'Login failed. Please verify administrator credentials.');

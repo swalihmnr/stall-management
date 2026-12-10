@@ -1,0 +1,58 @@
+import mongoose, { Schema, Document } from 'mongoose';
+
+export type UserRole = 'customer' | 'admin' | 'super_admin' | 'support_staff' | 'finance_manager';
+export type AccountStatus = 'active' | 'suspended' | 'pending';
+export type VerificationStatus = 'unverified' | 'verified';
+
+export interface IUser extends Document {
+  name: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
+  role: UserRole;
+  permissions: string[];
+  accountStatus: AccountStatus;
+  verificationStatus: VerificationStatus;
+  verifiedAt: Date | null;
+  lastLoginAt: Date | null;
+  adminNotes: string;
+  legacyCustomerId?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const UserSchema = new Schema<IUser>(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 255 },
+    phone: { type: String, default: '', trim: true, maxlength: 32 },
+    passwordHash: { type: String, required: true },
+    role: {
+      type: String,
+      enum: ['customer', 'admin', 'super_admin', 'support_staff', 'finance_manager'],
+      default: 'customer',
+      index: true,
+    },
+    permissions: { type: [String], default: [] },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'suspended', 'pending'],
+      default: 'active',
+      index: true,
+    },
+    verificationStatus: {
+      type: String,
+      enum: ['unverified', 'verified'],
+      default: 'unverified',
+      index: true,
+    },
+    verifiedAt: { type: Date, default: null },
+    lastLoginAt: { type: Date, default: null },
+    adminNotes: { type: String, default: '', maxlength: 2000 },
+    legacyCustomerId: { type: String, sparse: true, index: true },
+  },
+  { timestamps: true, collection: 'users' }
+);
+
+export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', UserSchema);
+

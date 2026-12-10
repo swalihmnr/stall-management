@@ -10,6 +10,9 @@ import { CouponsModule } from './modules/CouponsModule';
 import { AdminsModule } from './modules/AdminsModule';
 import { AuditLogsModule } from './modules/AuditLogsModule';
 import { SettingsModule } from './modules/SettingsModule';
+import { ShopsModule } from './modules/ShopsModule';
+import { LicensesModule } from './modules/LicensesModule';
+import { DevicesModule } from './modules/DevicesModule';
 import {
   LayoutDashboard,
   Users,
@@ -28,6 +31,8 @@ import {
   X,
   CalendarPlus,
   RefreshCw,
+  KeyRound,
+  Smartphone,
 } from 'lucide-react';
 import {
   SaaSAdminUser,
@@ -149,7 +154,10 @@ export function AdminApp({ onBackToApp }: Props) {
   const NAV_ITEMS = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'customers', label: 'Customers', icon: Users },
+    { id: 'shops', label: 'Shops', icon: Store },
     { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
+    { id: 'licenses', label: 'Licenses', icon: KeyRound },
+    { id: 'devices', label: 'Devices', icon: Smartphone },
     { id: 'plans', label: 'Plans & Pricing', icon: Tag },
     { id: 'payments', label: 'Payments', icon: DollarSign },
     { id: 'coupons', label: 'Coupons', icon: Ticket },
@@ -295,11 +303,14 @@ export function AdminApp({ onBackToApp }: Props) {
               onExtendSubModal={(sub) => setExtendingSub(sub)}
             />
           )}
+          {activeModule === 'shops' && <ShopsModule />}
           {activeModule === 'subscriptions' && (
             <SubscriptionsModule
               onExtendSubModal={(sub) => setExtendingSub(sub)}
             />
           )}
+          {activeModule === 'licenses' && <LicensesModule />}
+          {activeModule === 'devices' && <DevicesModule />}
           {activeModule === 'plans' && (
             <PlansModule
               plans={plans}
