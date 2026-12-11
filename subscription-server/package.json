@@ -4,6 +4,9 @@
   "description": "Centralized Subscription & Licensing Management Backend (MongoDB Atlas + TypeScript + Express)",
   "type": "module",
   "main": "dist/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "tsc -w & node --watch dist/server.js",
     "build": "tsc",
@@ -13,6 +16,12 @@
     "migrate:from-json": "node dist/scripts/migrateFromJson.js"
   },
   "dependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.10.0",
+    "@types/nodemailer": "^6.4.17",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -22,16 +31,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.12.1",
     "nodemailer": "^6.9.13",
+    "typescript": "^5.7.2",
     "zod": "^3.24.1"
-  },
-  "devDependencies": {
-    "@types/bcryptjs": "^2.4.6",
-    "@types/cors": "^2.8.17",
-    "@types/express": "^4.17.21",
-    "@types/jsonwebtoken": "^9.0.7",
-    "@types/node": "^22.10.0",
-    "@types/nodemailer": "^6.4.17",
-    "typescript": "^5.7.2"
   }
 }
-

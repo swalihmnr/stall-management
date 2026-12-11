@@ -115,6 +115,55 @@ export interface ConnectionTestResult {
  * Actively pings the backend server /api/health endpoint with a 6-second timeout.
  * Provides human-friendly diagnostics for network troubleshooting.
  */
+/**
+ * Actively pings the centralized Subscription & Licensing server (/api/v1/health)
+ * with a 45-second timeout to allow Render Free Plan cold-start wakeups.
+ */
+export async function testSubscriptionConnection(customUrl?: string): Promise<ConnectionTestResult> {
+  const targetUrl = (customUrl || (await getSubscriptionApiUrl())).replace(/\/$/, '');
+  const startTime = Date.now();
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
+
+  try {
+    const res = await fetch(`${targetUrl}/api/v1/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const latencyMs = Date.now() - startTime;
+
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const dbOk = data?.database?.connected;
+      return {
+        ok: true,
+        message: `Connected to License Server (${latencyMs}ms)${dbOk ? ' • MongoDB Online' : ''}`,
+        url: targetUrl,
+        latencyMs,
+        serverVersion: data?.service || 'subscription-server',
+      };
+    }
+    return {
+      ok: false,
+      message: `License server returned HTTP ${res.status}`,
+      url: targetUrl,
+    };
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    const rawMsg = err?.message || String(err);
+    return {
+      ok: false,
+      message:
+        err?.name === 'AbortError'
+          ? 'Timed out after 45s waiting for License Server (Render cold start or unreachable).'
+          : rawMsg,
+      url: targetUrl,
+    };
+  }
+}
+
 export async function testApiConnection(customUrl?: string): Promise<ConnectionTestResult> {
   const targetUrl = (customUrl || (await getResolvedApiUrl())).replace(/\/$/, '');
   const startTime = Date.now();

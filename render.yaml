@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: chicken-stall-license-server
+    runtime: node
+    plan: free
+    rootDir: subscription-server
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: LICENSE_KEY_ID
+        value: cs-rsa2048-v1
+      - key: LICENSE_PRIVATE_KEY_PEM
+        sync: false
+      - key: LICENSE_PUBLIC_KEY_PEM
+        sync: false
+

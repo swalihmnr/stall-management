@@ -22,7 +22,14 @@ import { RestoreConfirmModal } from '../components/RestoreConfirmModal';
 import { AppDialog, DialogType } from '../components/AppDialog';
 import { validateBackupPayload } from '../../../shared/src/validation';
 import { AppSettings, AppData, BackupHistoryItem } from '../../../shared/src/types';
-import { getDefaultApiUrl, getResolvedApiUrl, getResolvedApiSecret, testApiConnection } from '../services/apiConfig';
+import {
+  getDefaultApiUrl,
+  getResolvedApiUrl,
+  getResolvedApiSecret,
+  getSubscriptionApiUrl,
+  testApiConnection,
+  testSubscriptionConnection,
+} from '../services/apiConfig';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -51,6 +58,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   const [shopName, setShopName] = useState('');
   const [shopLogo, setShopLogo] = useState('🐓');
   const [apiUrl, setApiUrl] = useState(getDefaultApiUrl());
+  const [subscriptionApiUrl, setSubscriptionApiUrl] = useState('');
   const [apiSecret, setApiSecret] = useState('');
   const [settings, setSettings] = useState<AppSettings | null>(null);
 
@@ -186,6 +194,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
       setShopLogo(appSettings.shopLogo || '🐓');
       const resolvedUrl = await getResolvedApiUrl();
       setApiUrl(resolvedUrl);
+      const resolvedSubUrl = await getSubscriptionApiUrl();
+      setSubscriptionApiUrl(resolvedSubUrl);
       const resolvedSecret = await getResolvedApiSecret();
       setApiSecret(resolvedSecret);
       setStats({
@@ -229,6 +239,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
     try {
       await saveAppSettings({
         apiUrl: apiUrl.trim(),
+        subscriptionApiUrl: subscriptionApiUrl.trim(),
         apiSecret: apiSecret.trim(),
       });
       setFeedback('✓ Cloud server connection settings saved!');
@@ -236,6 +247,24 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
       await loadSettingsAndStats();
     } catch (err: any) {
       showDialog('Save Failed', err.message || 'Could not update sync settings', 'error');
+    }
+  };
+
+  const handleTestSubscriptionConnection = async () => {
+    setIsTestingConnection(true);
+    try {
+      const res = await testSubscriptionConnection(subscriptionApiUrl.trim());
+      if (res.ok) {
+        showDialog('License Server Online', `✓ ${res.message}\nTarget: ${res.url}`, 'success');
+      } else {
+        showDialog(
+          'License Server Unreachable',
+          `${res.message}\n\nTarget URL: ${res.url}\n\nNote: Render Free Plan services sleep after 15 minutes of inactivity and may take ~30s on the first ping.`,
+          'error'
+        );
+      }
+    } finally {
+      setIsTestingConnection(false);
     }
   };
 
@@ -855,6 +884,42 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
                 placeholderTextColor={colors.textSubtle}
                 autoCapitalize="none"
               />
+            </View>
+
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+                Subscription &amp; License Server URL (Render HTTPS)
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.inputBorder,
+                      color: colors.text,
+                    },
+                  ]}
+                  value={subscriptionApiUrl}
+                  onChangeText={setSubscriptionApiUrl}
+                  placeholder="https://chicken-stall-license-server.onrender.com"
+                  placeholderTextColor={colors.textSubtle}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.secondaryBtn,
+                    { paddingHorizontal: 12, backgroundColor: colors.cardElevated, borderColor: colors.primary },
+                  ]}
+                  onPress={handleTestSubscriptionConnection}
+                  disabled={isTestingConnection}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: colors.primary, fontWeight: '700' }]}>
+                    Ping
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={{ marginBottom: 16 }}>

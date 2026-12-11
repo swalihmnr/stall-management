@@ -83,6 +83,7 @@ export interface AppSettings {
   lastSyncTime?: string;
   apiSecret?: string;
   apiUrl?: string;
+  subscriptionApiUrl?: string;
   themeMode?: 'light' | 'dark' | 'system';
 }
 

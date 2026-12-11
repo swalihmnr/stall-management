@@ -51,7 +51,7 @@ async function refreshMobileAccessToken(baseUrl: string): Promise<string | null>
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     const res = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -90,7 +90,7 @@ export async function mobileV1Fetch<T>(
 
   const doFetch = async (token: string | null) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
       const res = await fetch(`${baseUrl}/api/v1${path}`, {
         ...options,
