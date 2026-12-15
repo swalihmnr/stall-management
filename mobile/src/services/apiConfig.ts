@@ -14,7 +14,13 @@ export function getAutoDetectedHost(): string | null {
       const matches = scriptURL.match(/(?:https?|exp):\/\/([^/:]+)(?::\d+)?/i);
       if (matches && matches[1]) {
         const host = matches[1];
-        if (host !== 'localhost' && host !== '127.0.0.1') {
+        if (
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          !host.endsWith('.exp.direct') &&
+          !host.includes('ngrok') &&
+          !host.includes('loca.lt')
+        ) {
           return host;
         }
       }
@@ -32,34 +38,36 @@ export function getDefaultApiUrl(): string {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   }
 
-  // 2. Auto-detect from Metro packager IP if running dev bundle
+  // 2. Auto-detect from Metro packager IP if running LAN dev bundle
   const autoHost = getAutoDetectedHost();
   if (autoHost) {
     return `http://${autoHost}:3001`;
   }
 
-  // 3. Fallback: Local Wi-Fi development host
-  return 'http://192.168.1.5:3001';
+  return '';
 }
 
 /**
  * Resolves the active API URL from stored user settings or auto-detection.
  */
 export async function getResolvedApiUrl(): Promise<string> {
-  const storedUrl = (await getSetting('apiUrl', '')).trim();
+  const storedUrl = (await getSetting('apiUrl', '')).trim().replace(/\/$/, '');
+  const autoHost = getAutoDetectedHost();
 
-  // If user explicitly configured an external or custom URL, respect it
-  if (storedUrl) {
-    return storedUrl.replace(/\/$/, '');
+  // If an old emulator default was saved previously, override with live Metro LAN IP on physical devices
+  if (storedUrl && storedUrl !== 'http://10.0.2.2:3001') {
+    return storedUrl;
   }
 
-  // Check if auto-detected host is available
-  const autoHost = getAutoDetectedHost();
   if (autoHost) {
     return `http://${autoHost}:3001`;
   }
 
-  return getDefaultApiUrl();
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  }
+
+  return storedUrl || '';
 }
 
 /**
@@ -75,9 +83,12 @@ export async function getResolvedApiSecret(): Promise<string> {
   return stored || getDefaultApiSecret();
 }
 
+export const DEFAULT_PRODUCTION_SUBSCRIPTION_URL =
+  'https://chicken-stall-license-server.onrender.com';
+
 /**
- * Resolves the centralized Subscription & Licensing backend URL (default port 4001).
- * Kept cleanly separate from the shop backup/sync server so it can be deployed independently.
+ * Resolves the centralized Subscription & Licensing backend URL.
+ * Priority: user override in Settings -> EXPO_PUBLIC_SUBSCRIPTION_API_URL -> live Render HTTPS URL.
  */
 export async function getSubscriptionApiUrl(): Promise<string> {
   const explicit = (await getSetting('subscriptionApiUrl', '')).trim();
@@ -89,18 +100,7 @@ export async function getSubscriptionApiUrl(): Promise<string> {
     return process.env.EXPO_PUBLIC_SUBSCRIPTION_API_URL.replace(/\/$/, '');
   }
 
-  const autoHost = getAutoDetectedHost();
-  if (autoHost) {
-    return `http://${autoHost}:4001`;
-  }
-
-  // If user configured a custom LAN/tunnel apiUrl, derive port 4001 on the same host if it used :3001
-  const syncUrl = await getResolvedApiUrl();
-  if (syncUrl.includes(':3001')) {
-    return syncUrl.replace(':3001', ':4001');
-  }
-
-  return Platform.OS === 'android' ? 'http://10.0.2.2:4001' : 'http://127.0.0.1:4001';
+  return DEFAULT_PRODUCTION_SUBSCRIPTION_URL;
 }
 
 export interface ConnectionTestResult {

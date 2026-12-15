@@ -1,38 +1,33 @@
-import { useState, useEffect } from 'react';
-import { adminApi, getAdminToken, clearAdminToken } from './api';
+import { useState, useEffect, useCallback } from 'react';
+import { adminApi } from './api';
 import { AdminLogin } from './AdminLogin';
 import { OverviewModule } from './modules/OverviewModule';
 import { CustomersModule } from './modules/CustomersModule';
 import { PlansModule } from './modules/PlansModule';
 import { SubscriptionsModule } from './modules/SubscriptionsModule';
 import { PaymentsModule } from './modules/PaymentsModule';
-import { CouponsModule } from './modules/CouponsModule';
+import { DevicesLicensesModule } from './modules/DevicesLicensesModule';
+import { EmailVerificationModule } from './modules/EmailVerificationModule';
 import { AdminsModule } from './modules/AdminsModule';
 import { AuditLogsModule } from './modules/AuditLogsModule';
 import { SettingsModule } from './modules/SettingsModule';
-import { ShopsModule } from './modules/ShopsModule';
-import { LicensesModule } from './modules/LicensesModule';
-import { DevicesModule } from './modules/DevicesModule';
 import {
   LayoutDashboard,
   Users,
-  CreditCard,
   Tag,
+  CreditCard,
   DollarSign,
-  Ticket,
-  ShieldCheck,
-  Activity,
+  ShieldAlert,
+  FileText,
   Settings,
   LogOut,
-  Moon,
-  Sun,
-  Store,
   Menu,
   X,
+  ArrowLeft,
   CalendarPlus,
-  RefreshCw,
   KeyRound,
-  Smartphone,
+  MailCheck,
+  RefreshCw,
 } from 'lucide-react';
 import {
   SaaSAdminUser,
@@ -42,336 +37,371 @@ import {
 } from '../../shared/src/types';
 
 interface Props {
-  onBackToApp: () => void;
+  onBackToApp?: () => void;
+  onExitAdmin?: () => void;
 }
 
-export function AdminApp({ onBackToApp }: Props) {
-  const [currentAdmin, setCurrentAdmin] = useState<SaaSAdminUser | null>(null);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeModule, setActiveModule] = useState<string>('overview');
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    return localStorage.getItem('chicken_stall_theme') !== 'light';
-  });
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+type NavTab =
+  | 'dashboard'
+  | 'users'
+  | 'subscriptions'
+  | 'plans'
+  | 'payments'
+  | 'devices-licenses'
+  | 'email-verification'
+  | 'admins'
+  | 'audit-logs'
+  | 'settings';
 
-  // Global cached plans & customers for quick modals
+export function AdminApp({ onBackToApp, onExitAdmin }: Props) {
+  const handleExitApp = onBackToApp || onExitAdmin || (() => {});
+  const [adminUser, setAdminUser] = useState<SaaSAdminUser | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Shared platform data
   const [plans, setPlans] = useState<SaaSPlan[]>([]);
   const [customers, setCustomers] = useState<SaaSCustomer[]>([]);
+  const [pendingPaymentCount, setPendingPaymentCount] = useState(0);
 
-  // Global Extend Subscription Modal
-  const [extendingSub, setExtendingSub] = useState<SaaSSubscription | null>(null);
-  const [extendDays, setExtendDays] = useState('14');
-  const [extendReason, setExtendReason] = useState('Customer support extension');
-  const [extendingLoading, setExtendingLoading] = useState(false);
+  // Global extend subscription modal
+  const [extendSub, setExtendSub] = useState<SaaSSubscription | null>(null);
+  const [extendDays, setExtendDays] = useState('30');
+  const [extendReason, setExtendReason] = useState('Manual subscription extension by administrator');
+  const [extending, setExtending] = useState(false);
+  const [extendError, setExtendError] = useState<string | null>(null);
 
-  // Check existing session
-  useEffect(() => {
-    const token = getAdminToken();
-    if (!token) {
-      setCheckingAuth(false);
-      return;
+  const fetchSharedData = useCallback(async () => {
+    try {
+      const [planRes, custRes, sumRes] = await Promise.all([
+        adminApi.getPlans().catch(() => ({ plans: [] })),
+        adminApi.getCustomers('', '', 1, 100).catch(() => ({ customers: [] })),
+        adminApi.getDashboardSummary('30d').catch(() => null),
+      ]);
+      setPlans(planRes.plans || []);
+      setCustomers(custRes.customers || []);
+      setPendingPaymentCount(sumRes?.metrics?.pendingPayments || 0);
+    } catch {
+      // Non-fatal
     }
+  }, []);
 
+  // Hydrate cookie-based session securely on mount (zero localStorage tokens)
+  useEffect(() => {
+    let active = true;
     adminApi
       .getMe()
       .then((res) => {
-        setCurrentAdmin(res.admin);
-        loadGlobalCache();
+        if (!active) return;
+        setAdminUser(res.user);
       })
       .catch(() => {
-        clearAdminToken();
+        if (!active) return;
+        setAdminUser(null);
       })
       .finally(() => {
-        setCheckingAuth(false);
+        if (active) setCheckingSession(false);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const loadGlobalCache = async () => {
-    try {
-      const [plansRes, custRes] = await Promise.all([
-        adminApi.getPlans(),
-        adminApi.getCustomers(),
-      ]);
-      setPlans(plansRes.plans || []);
-      setCustomers(custRes.customers || []);
-    } catch {
-      // Handled silently
+  useEffect(() => {
+    if (adminUser) {
+      fetchSharedData();
     }
+  }, [adminUser, fetchSharedData]);
+
+  const handleLogout = async () => {
+    await adminApi.logout();
+    setAdminUser(null);
   };
 
-  const toggleTheme = () => {
-    const next = !isDark;
-    setIsDark(next);
-    localStorage.setItem('chicken_stall_theme', next ? 'dark' : 'light');
-    if (next) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  };
-
-  const handleLogout = () => {
-    clearAdminToken();
-    setCurrentAdmin(null);
-  };
-
-  const handleExecuteExtend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!extendingSub) return;
-    setExtendingLoading(true);
+  const handleExtendSubmit = async () => {
+    if (!extendSub) return;
+    setExtending(true);
+    setExtendError(null);
     try {
-      await adminApi.extendSubscription(extendingSub.id, parseInt(extendDays, 10), extendReason);
-      setExtendingSub(null);
-      await loadGlobalCache();
-      alert(`Extended ${extendingSub.customerName}'s subscription by ${extendDays} days!`);
+      await adminApi.extendSubscription(
+        extendSub.id,
+        parseInt(extendDays, 10),
+        extendReason,
+        (extendSub as any).updatedAt
+      );
+      setExtendSub(null);
+      await fetchSharedData();
     } catch (err: any) {
-      alert(`Extension failed: ${err.message}`);
+      setExtendError(err.message || 'Failed to extend subscription');
     } finally {
-      setExtendingLoading(false);
+      setExtending(false);
     }
   };
 
-  if (checkingAuth) {
+  if (checkingSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-slate-400 text-xs">
-        <RefreshCw size={24} className="animate-spin text-orange-500 mb-2" />
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-xs">
+        <div className="flex items-center gap-2">
+          <RefreshCw size={16} className="animate-spin text-orange-500" />
+          <span>Verifying secure admin session...</span>
+        </div>
       </div>
     );
   }
 
-  if (!currentAdmin) {
-    return (
-      <AdminLogin
-        onSuccess={(admin) => {
-          setCurrentAdmin(admin);
-          loadGlobalCache();
-        }}
-        onBackToApp={onBackToApp}
-      />
-    );
+  if (!adminUser) {
+    return <AdminLogin onLoginSuccess={(u) => setAdminUser(u)} onExitAdmin={handleExitApp} />;
   }
 
-  const NAV_ITEMS = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'shops', label: 'Shops', icon: Store },
+  const isSuperAdmin = adminUser.role === 'super_admin';
+
+  // Exact 10 sections requested in Admin Dashboard specification
+  const navItems: {
+    id: NavTab;
+    label: string;
+    icon: any;
+    badge?: number;
+    superOnly?: boolean;
+  }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'users', label: 'Users', icon: Users },
     { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
-    { id: 'licenses', label: 'Licenses', icon: KeyRound },
-    { id: 'devices', label: 'Devices', icon: Smartphone },
-    { id: 'plans', label: 'Plans & Pricing', icon: Tag },
-    { id: 'payments', label: 'Payments', icon: DollarSign },
-    { id: 'coupons', label: 'Coupons', icon: Ticket },
-    ...(currentAdmin.role === 'super_admin' ? [{ id: 'admins', label: 'Admin Roles', icon: ShieldCheck }] : []),
-    { id: 'audit-logs', label: 'Audit Trail', icon: Activity },
-    { id: 'settings', label: 'SaaS Settings', icon: Settings },
+    { id: 'plans', label: 'Plans', icon: Tag },
+    { id: 'payments', label: 'Payments', icon: DollarSign, badge: pendingPaymentCount },
+    { id: 'devices-licenses', label: 'Devices & Licenses', icon: KeyRound },
+    { id: 'email-verification', label: 'Email Verification', icon: MailCheck },
+    { id: 'admins', label: 'Admin Management', icon: ShieldAlert, superOnly: true },
+    { id: 'audit-logs', label: 'Audit Logs', icon: FileText },
+    { id: 'settings', label: 'Settings', icon: Settings, superOnly: true },
   ];
 
+  const visibleNav = navItems.filter((item) => !item.superOnly || isSuperAdmin);
+
   return (
-    <div className={`min-h-screen ${isDark ? 'dark bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} flex transition-colors duration-200`}>
-      {/* ── Left Sidebar ───────────────────────────────────────────────────── */}
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
+      {/* Mobile Header */}
+      <div className="lg:hidden flex items-center justify-between bg-slate-900 border-b border-slate-800 px-4 py-3 text-white">
+        <button onClick={() => setSidebarOpen(true)} className="p-1.5 hover:bg-slate-800 rounded-lg">
+          <Menu size={20} />
+        </button>
+        <div className="flex items-center gap-2 font-black tracking-tight text-sm">
+          <span className="bg-orange-600 text-white w-6 h-6 rounded flex items-center justify-center text-xs">
+            CS
+          </span>
+          <span>SaaS Control Tower</span>
+        </div>
+        <button onClick={handleExitApp} className="text-xs text-slate-400 hover:text-white flex items-center gap-1">
+          <ArrowLeft size={14} /> App
+        </button>
+      </div>
+
+      {sidebarOpen && (
+        <div className="fixed inset-0 bg-black/60 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      {/* Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-200 lg:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-64 bg-slate-900 border-r border-slate-800 text-slate-300 flex flex-col justify-between transition-transform duration-200 ease-in-out ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="p-5 space-y-6">
-          {/* Brand */}
-          <div className="flex items-center justify-between">
+        <div className="p-4 space-y-5 overflow-y-auto">
+          <div className="flex items-center justify-between px-2 pt-1">
             <div className="flex items-center gap-2.5">
-              <span className="text-2xl p-1 bg-orange-100 dark:bg-orange-500/20 rounded-xl border border-orange-300 dark:border-orange-500/30">
-                🐔
-              </span>
+              <div className="w-8 h-8 rounded-xl bg-orange-600 text-white font-black flex items-center justify-center shadow-lg shadow-orange-600/30">
+                CS
+              </div>
               <div>
-                <h2 className="text-sm font-black text-slate-900 dark:text-slate-100 leading-tight">
-                  Chicken Stall
-                </h2>
-                <span className="text-[10px] text-orange-500 font-bold uppercase tracking-wider">
-                  SaaS Admin Portal
+                <h2 className="font-black text-white text-sm leading-tight">SaaS Admin</h2>
+                <span className="text-[10px] text-orange-400 font-bold uppercase tracking-wider">
+                  {adminUser.role.replace(/_/g, ' ')}
                 </span>
               </div>
             </div>
-            <button
-              onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden text-slate-400 hover:text-slate-200"
-            >
+            <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-slate-400 hover:text-white">
               <X size={18} />
             </button>
           </div>
 
-          {/* Navigation Items */}
           <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {visibleNav.map((item) => {
               const Icon = item.icon;
-              const active = activeModule === item.id;
+              const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   onClick={() => {
-                    setActiveModule(item.id);
-                    setMobileMenuOpen(false);
+                    setActiveTab(item.id);
+                    setSidebarOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${
-                    active
-                      ? 'bg-orange-600 text-white shadow-sm shadow-orange-600/30'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition ${
+                    isActive
+                      ? 'bg-orange-600 text-white shadow-md shadow-orange-600/20'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
                   }`}
                 >
-                  <Icon size={16} />
-                  <span>{item.label}</span>
+                  <div className="flex items-center gap-2.5">
+                    <Icon size={16} />
+                    <span>{item.label}</span>
+                  </div>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="bg-amber-500 text-slate-950 font-black px-1.5 py-0.5 rounded-full text-[9px]">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Footer info & Return to Stall button */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <button
-            onClick={onBackToApp}
-            className="w-full py-2 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
-          >
-            <Store size={14} className="text-orange-500" />
-            <span>Open POS Counter</span>
-          </button>
-
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 px-1 pt-1">
-            <span className="font-mono">v2.5 SaaS</span>
-            <span className="text-emerald-500 font-bold">● Production</span>
+        <div className="p-4 border-t border-slate-800 space-y-2 text-xs">
+          <div className="px-2 pb-1">
+            <p className="font-bold text-slate-200 truncate">{adminUser.name}</p>
+            <p className="text-[10px] text-slate-400 truncate">{adminUser.email}</p>
           </div>
+          <button
+            onClick={handleExitApp}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition"
+          >
+            <ArrowLeft size={14} />
+            <span>Customer App</span>
+          </button>
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-red-400 hover:bg-red-500/10 font-bold transition"
+          >
+            <LogOut size={14} />
+            <span>Sign Out</span>
+          </button>
         </div>
       </aside>
 
-      {/* ── Main Layout Body ───────────────────────────────────────────────── */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3 flex items-center justify-between shadow-sm">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
-            >
-              <Menu size={20} />
-            </button>
-            <span className="text-xs uppercase font-extrabold text-slate-400 tracking-wider hidden sm:inline">
-              Module: <strong className="text-slate-900 dark:text-slate-100">{activeModule.toUpperCase()}</strong>
-            </span>
-          </div>
+      {/* Main Content */}
+      <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-7xl mx-auto w-full">
+        {activeTab === 'dashboard' && (
+          <OverviewModule
+            onNavigate={(tab) => setActiveTab(tab as NavTab)}
+            onExtendSubModal={(sub) => {
+              setExtendSub(sub);
+              setExtendDays('30');
+              setExtendReason('Manual subscription extension by administrator');
+              setExtendError(null);
+            }}
+          />
+        )}
 
-          <div className="flex items-center gap-3">
-            {/* Theme Toggle */}
-            <button
-              onClick={toggleTheme}
-              className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center active:scale-90 transition shadow-sm"
-              title="Toggle Dark / Light Theme"
-            >
-              {isDark ? <Sun size={15} className="text-amber-400" /> : <Moon size={15} className="text-slate-700" />}
-            </button>
+        {activeTab === 'users' && (
+          <CustomersModule
+            plans={plans}
+            onExtendSubModal={(sub) => {
+              setExtendSub(sub);
+              setExtendDays('30');
+              setExtendReason('Manual subscription extension by administrator');
+              setExtendError(null);
+            }}
+            onRefreshDashboard={fetchSharedData}
+          />
+        )}
 
-            {/* Admin Profile Pill */}
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-              <div className="text-right hidden sm:block">
-                <p className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                  {currentAdmin.name}
-                </p>
-                <p className="text-[10px] text-orange-500 font-bold uppercase tracking-wider leading-tight">
-                  {currentAdmin.role.replace(/_/g, ' ')}
-                </p>
-              </div>
+        {activeTab === 'subscriptions' && (
+          <SubscriptionsModule
+            plans={plans}
+            onExtendSubModal={(sub) => {
+              setExtendSub(sub);
+              setExtendDays('30');
+              setExtendReason('Manual subscription extension by administrator');
+              setExtendError(null);
+            }}
+          />
+        )}
 
-              <button
-                onClick={handleLogout}
-                className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition"
-                title="Log Out of Admin Portal"
-              >
-                <LogOut size={16} />
-              </button>
-            </div>
-          </div>
-        </header>
+        {activeTab === 'plans' && <PlansModule plans={plans} onRefresh={fetchSharedData} />}
 
-        {/* Module Content */}
-        <main className="p-4 sm:p-6 flex-1 max-w-7xl w-full mx-auto">
-          {activeModule === 'overview' && (
-            <OverviewModule
-              onNavigate={(mod) => setActiveModule(mod)}
-              onExtendSubModal={(sub) => setExtendingSub(sub)}
-            />
-          )}
-          {activeModule === 'customers' && (
-            <CustomersModule
-              plans={plans}
-              onExtendSubModal={(sub) => setExtendingSub(sub)}
-            />
-          )}
-          {activeModule === 'shops' && <ShopsModule />}
-          {activeModule === 'subscriptions' && (
-            <SubscriptionsModule
-              onExtendSubModal={(sub) => setExtendingSub(sub)}
-            />
-          )}
-          {activeModule === 'licenses' && <LicensesModule />}
-          {activeModule === 'devices' && <DevicesModule />}
-          {activeModule === 'plans' && (
-            <PlansModule
-              plans={plans}
-              onRefresh={loadGlobalCache}
-            />
-          )}
-          {activeModule === 'payments' && (
-            <PaymentsModule
-              plans={plans}
-              customers={customers}
-              onRefresh={loadGlobalCache}
-            />
-          )}
-          {activeModule === 'coupons' && <CouponsModule />}
-          {activeModule === 'admins' && <AdminsModule currentAdmin={currentAdmin} />}
-          {activeModule === 'audit-logs' && <AuditLogsModule />}
-          {activeModule === 'settings' && <SettingsModule />}
-        </main>
-      </div>
+        {activeTab === 'payments' && (
+          <PaymentsModule plans={plans} customers={customers} onRefresh={fetchSharedData} />
+        )}
 
-      {/* ── Global Extend Subscription Modal ──────────────────────────────── */}
-      {extendingSub && (
+        {activeTab === 'devices-licenses' && (
+          <DevicesLicensesModule onRefresh={fetchSharedData} />
+        )}
+
+        {activeTab === 'email-verification' && (
+          <EmailVerificationModule onRefresh={fetchSharedData} />
+        )}
+
+        {activeTab === 'admins' && <AdminsModule />}
+
+        {activeTab === 'audit-logs' && <AuditLogsModule />}
+
+        {activeTab === 'settings' && <SettingsModule />}
+      </main>
+
+      {/* Extend Subscription Modal */}
+      {extendSub && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
-              <div>
-                <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <CalendarPlus size={16} className="text-orange-500" />
-                  <span>Extend Subscription</span>
-                </h3>
-                <p className="text-[11px] text-slate-400">{extendingSub.customerName} ({extendingSub.planName})</p>
-              </div>
-              <button
-                onClick={() => setExtendingSub(null)}
-                className="text-slate-400 hover:text-slate-200"
-              >
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <CalendarPlus size={18} className="text-orange-500" />
+                <span>Extend Subscription Expiry</span>
+              </h3>
+              <button onClick={() => setExtendSub(null)} className="text-slate-400">
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleExecuteExtend} className="space-y-3 text-xs">
+            {extendError && (
+              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
+                {extendError}
+              </div>
+            )}
+
+            <div className="text-xs space-y-3">
               <div>
-                <label className="label mb-1">Additional Days to Add</label>
-                <input
-                  type="number"
-                  value={extendDays}
-                  onChange={(e) => setExtendDays(e.target.value)}
-                  min="1"
-                  max="365"
-                  className="input text-xs font-bold"
-                  required
-                />
+                <p className="font-bold">{extendSub.customerName || extendSub.customerEmail}</p>
+                <p className="text-slate-400">
+                  {extendSub.planName} &bull; Expires:{' '}
+                  {new Date(extendSub.currentPeriodEnd).toLocaleDateString()}
+                </p>
               </div>
 
               <div>
-                <label className="label mb-1">Reason / Admin Note</label>
+                <label className="label mb-1">Additional Days (UTC)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="3650"
+                  value={extendDays}
+                  onChange={(e) => setExtendDays(e.target.value)}
+                  className="input text-xs"
+                  required
+                />
+                <div className="flex gap-1.5 mt-1.5">
+                  {['7', '15', '30', '90', '365'].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setExtendDays(d)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        extendDays === d
+                          ? 'bg-orange-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      +{d}d
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="label mb-1">Mandatory Audit Reason</label>
                 <input
                   type="text"
                   value={extendReason}
                   onChange={(e) => setExtendReason(e.target.value)}
-                  placeholder="e.g. Courtesy grace extension / Bank transfer pending"
                   className="input text-xs"
                   required
                 />
@@ -380,20 +410,21 @@ export function AdminApp({ onBackToApp }: Props) {
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
-                  onClick={() => setExtendingSub(null)}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold"
+                  onClick={() => setExtendSub(null)}
+                  className="py-2 bg-slate-100 dark:bg-slate-700 rounded-xl font-bold"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  disabled={extendingLoading}
-                  className="py-2.5 bg-orange-600 text-white rounded-xl font-bold"
+                  type="button"
+                  onClick={handleExtendSubmit}
+                  disabled={extending || !extendDays || extendReason.trim().length < 3}
+                  className="py-2 bg-orange-600 text-white rounded-xl font-bold disabled:opacity-50"
                 >
-                  {extendingLoading ? 'Extending...' : `Extend +${extendDays} Days`}
+                  {extending ? 'Extending...' : 'Confirm Extension'}
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}

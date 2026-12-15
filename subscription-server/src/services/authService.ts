@@ -29,7 +29,7 @@ export function sanitizeUser(user: IUser) {
   };
 }
 
-function signAccessToken(user: IUser): string {
+export function signAccessToken(user: IUser): string {
   const options: SignOptions = { expiresIn: env.jwtAccessExpiresIn as any };
   return jwt.sign(
     {
@@ -43,7 +43,7 @@ function signAccessToken(user: IUser): string {
   );
 }
 
-async function createRefreshSession(
+export async function createRefreshSession(
   user: IUser,
   meta: { deviceIdentifier?: string; userAgent?: string; ipAddress?: string; familyId?: string }
 ): Promise<{ rawToken: string; tokenHash: string }> {

@@ -27,6 +27,11 @@ export interface EnvConfig {
   smtpUser: string;
   smtpPass: string;
   smtpFrom: string;
+  googleScriptUrl: string;
+  googleScriptSecret: string;
+  frontendUrl: string;
+  adminUrl: string;
+  redisUrl: string;
   razorpayKeyId: string;
   razorpayKeySecret: string;
   razorpayWebhookSecret: string;
@@ -47,15 +52,20 @@ function requireInProd(name: string, fallback: string): string {
   return fallback;
 }
 
+const rawOrigins =
+  process.env.ALLOWED_ORIGINS ||
+  process.env.CORS_ORIGIN ||
+  'http://localhost:5173,http://127.0.0.1:5173,https://stall-management-sigma.vercel.app';
+
 export const env: EnvConfig = {
   port: parseInt(process.env.PORT || '4001', 10),
   nodeEnv,
   isProduction,
   isTest,
   mongodbUri: process.env.MONGODB_URI?.trim() || '',
-  allowedOrigins: (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  allowedOrigins: rawOrigins
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
   jwtAccessSecret: requireInProd('JWT_ACCESS_SECRET', 'dev_only_access_secret_chicken_stall_2026_replace_in_prod'),
   jwtRefreshSecret: requireInProd('JWT_REFRESH_SECRET', 'dev_only_refresh_secret_chicken_stall_2026_replace_in_prod'),
@@ -64,11 +74,20 @@ export const env: EnvConfig = {
   licenseKeyId: process.env.LICENSE_KEY_ID || 'cs-rsa2048-v1',
   licensePrivateKeyPem: (process.env.LICENSE_PRIVATE_KEY_PEM || '').replace(/\\n/g, '\n'),
   licensePublicKeyPem: (process.env.LICENSE_PUBLIC_KEY_PEM || '').replace(/\\n/g, '\n'),
-  smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
-  smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
-  smtpUser: process.env.SMTP_USER || '',
-  smtpPass: process.env.SMTP_PASS || '',
-  smtpFrom: process.env.SMTP_FROM || 'Chicken Stall Licensing <no-reply@chickenstall.com>',
+  smtpHost: process.env.SMTP_HOST || process.env.EMAIL_HOST || 'smtp.gmail.com',
+  smtpPort: parseInt(process.env.SMTP_PORT || process.env.EMAIL_PORT || '587', 10),
+  smtpUser: process.env.SMTP_USER || process.env.EMAIL_USER || '',
+  smtpPass: process.env.SMTP_PASS || process.env.EMAIL_PASSWORD || '',
+  smtpFrom: process.env.SMTP_FROM || process.env.EMAIL_FROM || 'Chicken Stall Licensing <no-reply@chickenstall.com>',
+  get googleScriptUrl() {
+    return (process.env.GOOGLE_SCRIPT_URL || '').trim();
+  },
+  get googleScriptSecret() {
+    return (process.env.GOOGLE_SCRIPT_SECRET || '').trim();
+  },
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  adminUrl: process.env.ADMIN_URL || 'http://localhost:5173/?admin=1',
+  redisUrl: process.env.REDIS_URL || '',
   get razorpayKeyId() {
     return process.env.RAZORPAY_KEY_ID || '';
   },

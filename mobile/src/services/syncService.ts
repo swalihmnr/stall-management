@@ -112,6 +112,11 @@ class MobileSyncService {
 
       const settings = await getAppSettings();
       const apiUrl = await getResolvedApiUrl();
+      if (!apiUrl) {
+        this.isSyncing = false;
+        this.notify();
+        return { success: false, syncedCount: 0, error: 'Backup server URL not configured' };
+      }
       const endpoint = `${apiUrl.replace(/\/$/, '')}/api/sync`;
 
       // Fetch all records for complete state sync or queue delivery
@@ -137,6 +142,8 @@ class MobileSyncService {
           expenses,
           stock,
           queue,
+          shopName: settings.shopName,
+          shopLogo: settings.shopLogo,
         }),
       });
 
@@ -170,7 +177,7 @@ class MobileSyncService {
 
       return { success: true, syncedCount: queue.length };
     } catch (err: any) {
-      console.error('Mobile sync failed:', err);
+      console.warn('Mobile sync deferred (server unreachable):', err?.message || err);
       this.lastError = err.message || 'Sync failed';
       this.isSyncing = false;
       this.pendingCount = await getPendingCount();

@@ -231,10 +231,15 @@ export function PlansModule({ plans, onRefresh }: Props) {
                 )}
               </div>
 
-              {/* Device Limit */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                <Smartphone size={13} className="text-slate-400" />
-                <span>Max Devices: <strong>{plan.maxDevices || 1}</strong></span>
+              {/* Device Limit & Subscriber Count */}
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                <div className="flex items-center gap-1.5">
+                  <Smartphone size={13} className="text-slate-400" />
+                  <span>Max Devices: <strong>{plan.maxDevices || 1}</strong></span>
+                </div>
+                <span className="text-[11px] font-bold bg-blue-500/10 text-blue-500 px-2 py-0.5 rounded-full">
+                  {(plan as any).activeSubscriberCount ?? 0} active / {(plan as any).subscriberCount ?? 0} total
+                </span>
               </div>
 
               {/* Feature Checklist */}

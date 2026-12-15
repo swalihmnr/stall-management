@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env.js';
 
 const noopLimiter = (_req: any, _res: any, next: any) => next();

@@ -39,7 +39,7 @@ export async function getAppSettings(): Promise<AppSettings> {
     lastBackupStatus: (map.lastBackupStatus as any) || 'idle',
     lastBackupMessage: map.lastBackupMessage || undefined,
     lastSyncTime: map.lastSyncTime || undefined,
-    apiUrl: map.apiUrl || 'http://10.0.2.2:3001', // standard Android emulator host IP
+    apiUrl: map.apiUrl || '', // Resolved dynamically via apiConfig (LAN IP in dev or explicit URL)
     apiSecret: map.apiSecret || '',
     themeMode: (map.themeMode as any) || 'dark',
   };

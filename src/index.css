@@ -25,11 +25,21 @@
     user-select: none;
     -webkit-user-select: none;
     min-height: 100vh;
+    min-height: 100dvh;
+    overscroll-behavior-y: contain;
   }
   input, textarea {
     user-select: auto;
     -webkit-user-select: auto;
   }
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 @layer components {

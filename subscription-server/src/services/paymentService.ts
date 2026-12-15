@@ -12,6 +12,9 @@ import {
 import { activateSubscriptionPlan } from './subscriptionService.js';
 import { logAuditEvent } from './auditService.js';
 import { HttpError } from '../middleware/errorHandler.js';
+import { cacheService } from './cacheService.js';
+import { sendPaymentNotificationOnce } from './emailService.js';
+import { EmailTemplates } from './emailTemplates.js';
 
 export async function computePayableAmount(params: {
   planId: string;
@@ -223,6 +226,24 @@ export async function verifyGatewayCheckout(params: {
     note: `Activated via verified Razorpay payment ${params.razorpayPaymentId}`,
   });
 
+  await cacheService.invalidatePaymentCache(payment.userId.toString());
+  const customer = await UserModel.findById(payment.userId).select('name email');
+  if (customer?.email) {
+    await sendPaymentNotificationOnce(
+      payment._id,
+      'payment_confirmed',
+      customer.email,
+      EmailTemplates.paymentConfirmation({
+        customerName: customer.name,
+        receiptNumber: payment.receiptNumber,
+        amount: payment.amount,
+        currency: payment.currency,
+        planName: payment.planName,
+        reference: payment.transactionReference,
+      })
+    );
+  }
+
   return {
     payment,
     subscription: activated.subscription,
@@ -299,6 +320,24 @@ export async function processRazorpayWebhook(params: {
       note: `Activated via verified webhook event ${eventId}`,
     });
 
+    await cacheService.invalidatePaymentCache(payment.userId.toString());
+    const customer = await UserModel.findById(payment.userId).select('name email');
+    if (customer?.email) {
+      await sendPaymentNotificationOnce(
+        payment._id,
+        'payment_confirmed',
+        customer.email,
+        EmailTemplates.paymentConfirmation({
+          customerName: customer.name,
+          receiptNumber: payment.receiptNumber,
+          amount: payment.amount,
+          currency: payment.currency,
+          planName: payment.planName,
+          reference: payment.transactionReference,
+        })
+      );
+    }
+
     return { handled: true, duplicate: false, eventType };
   }
 
@@ -308,6 +347,22 @@ export async function processRazorpayWebhook(params: {
       payment.status = 'failed';
       payment.webhookEventId = eventId;
       await payment.save();
+      await cacheService.invalidatePaymentCache(payment.userId.toString());
+      const customer = await UserModel.findById(payment.userId).select('name email');
+      if (customer?.email) {
+        await sendPaymentNotificationOnce(
+          payment._id,
+          'payment_failed',
+          customer.email,
+          EmailTemplates.paymentFailure({
+            customerName: customer.name,
+            planName: payment.planName,
+            amount: payment.amount,
+            currency: payment.currency,
+            reason: 'Gateway payment failed',
+          })
+        );
+      }
     }
     return { handled: true, duplicate: false, eventType };
   }
@@ -469,6 +524,24 @@ export async function approveSubmittedPayment(params: {
     ipAddress: params.ipAddress,
   });
 
+  await cacheService.invalidatePaymentCache(payment.userId.toString());
+  const approvedCustomer = await UserModel.findById(payment.userId).select('name email');
+  if (approvedCustomer?.email) {
+    await sendPaymentNotificationOnce(
+      payment._id,
+      'payment_confirmed',
+      approvedCustomer.email,
+      EmailTemplates.paymentConfirmation({
+        customerName: approvedCustomer.name,
+        receiptNumber: payment.receiptNumber,
+        amount: payment.amount,
+        currency: payment.currency,
+        planName: payment.planName,
+        reference: payment.transactionReference,
+      })
+    );
+  }
+
   return { payment, ...activated };
 }
 
@@ -531,6 +604,23 @@ export async function rejectSubmittedPayment(params: {
     details: { reason, shopId: payment.shopId.toString() },
     ipAddress: params.ipAddress,
   });
+
+  await cacheService.invalidatePaymentCache(payment.userId.toString());
+  const rejectedCustomer = await UserModel.findById(payment.userId).select('name email');
+  if (rejectedCustomer?.email) {
+    await sendPaymentNotificationOnce(
+      payment._id,
+      'payment_failed',
+      rejectedCustomer.email,
+      EmailTemplates.paymentFailure({
+        customerName: rejectedCustomer.name,
+        planName: payment.planName,
+        amount: payment.amount,
+        currency: payment.currency,
+        reason,
+      })
+    );
+  }
 
   return { payment, subscription: sub };
 }
@@ -607,6 +697,8 @@ export async function recordAdminManualPayment(params: {
     details: { receiptNumber, planId: plan._id.toString(), method: params.method },
     ipAddress: params.ipAddress,
   });
+
+  await cacheService.invalidatePaymentCache(user._id.toString());
 
   return { payment, ...activated };
 }

@@ -1,219 +1,399 @@
 import { useState, useEffect } from 'react';
 import { adminApi } from '../api';
+import { SaaSSubscription } from '../../../shared/src/types';
 import {
   Users,
+  CheckCircle2,
+  MailWarning,
   CreditCard,
-  DollarSign,
-  TrendingUp,
   Clock,
-  AlertTriangle,
-  RefreshCw,
-  PlusCircle,
   ArrowUpRight,
+  RefreshCw,
+  ShieldOff,
+  TrendingUp,
+  BarChart3,
+  Activity,
 } from 'lucide-react';
-import { SaaSSubscription } from '../../../shared/src/types';
 
 interface Props {
-  onNavigate: (module: string) => void;
+  onNavigate: (tab: string) => void;
   onExtendSubModal: (sub: SaaSSubscription) => void;
 }
 
+type ActivityTab =
+  | 'registrations'
+  | 'verifications'
+  | 'purchases'
+  | 'expirations'
+  | 'failedPayments'
+  | 'adminActions';
+
+function MiniBarChart({
+  title,
+  subtitle,
+  data,
+  primaryKey,
+  secondaryKey,
+  primaryColor,
+  secondaryColor,
+  primaryLabel,
+  secondaryLabel,
+  formatVal,
+}: {
+  title: string;
+  subtitle: string;
+  data: Array<Record<string, any>>;
+  primaryKey: string;
+  secondaryKey?: string;
+  primaryColor: string;
+  secondaryColor?: string;
+  primaryLabel: string;
+  secondaryLabel?: string;
+  formatVal?: (v: number) => string;
+}) {
+  const maxVal = Math.max(
+    1,
+    ...data.map((d) => Math.max(Number(d[primaryKey] || 0), Number(secondaryKey ? d[secondaryKey] || 0 : 0)))
+  );
+
+  return (
+    <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+            {title}
+          </h3>
+          <p className="text-[11px] text-slate-400">{subtitle}</p>
+        </div>
+        <div className="flex items-center gap-3 text-[10px] font-semibold text-slate-500">
+          <span className="flex items-center gap-1">
+            <span className={`w-2 h-2 rounded-full ${primaryColor}`} />
+            {primaryLabel}
+          </span>
+          {secondaryLabel && secondaryColor && (
+            <span className="flex items-center gap-1">
+              <span className={`w-2 h-2 rounded-full ${secondaryColor}`} />
+              {secondaryLabel}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {data.length === 0 ? (
+        <div className="h-32 flex items-center justify-center text-xs text-slate-400">
+          No recorded activity in this period yet.
+        </div>
+      ) : (
+        <div className="h-32 flex items-end gap-1 pt-2 border-b border-slate-200 dark:border-slate-700/60">
+          {data.slice(-18).map((row, idx) => {
+            const pVal = Number(row[primaryKey] || 0);
+            const sVal = secondaryKey ? Number(row[secondaryKey] || 0) : 0;
+            const pPct = Math.max(4, Math.round((pVal / maxVal) * 100));
+            const sPct = secondaryKey ? Math.max(sVal > 0 ? 4 : 0, Math.round((sVal / maxVal) * 100)) : 0;
+            const tip = `${row.date}: ${primaryLabel} ${formatVal ? formatVal(pVal) : pVal}${
+              secondaryLabel ? ` | ${secondaryLabel} ${sVal}` : ''
+            }`;
+
+            return (
+              <div
+                key={row.date || idx}
+                title={tip}
+                className="flex-1 h-full flex items-end justify-center gap-0.5 group"
+              >
+                <div
+                  style={{ height: `${pPct}%` }}
+                  className={`w-full rounded-t ${primaryColor} opacity-85 group-hover:opacity-100 transition-all`}
+                />
+                {secondaryKey && secondaryColor && (
+                  <div
+                    style={{ height: `${sPct}%` }}
+                    className={`w-full rounded-t ${secondaryColor} opacity-85 group-hover:opacity-100 transition-all`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {data.length > 0 && (
+        <div className="flex justify-between text-[10px] text-slate-400 font-mono">
+          <span>{data[Math.max(0, data.length - 18)]?.date}</span>
+          <span>{data[data.length - 1]?.date}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function OverviewModule({ onNavigate, onExtendSubModal }: Props) {
-  const [data, setData] = useState<any>(null);
+  const [dateRange, setDateRange] = useState<'7d' | '30d' | '90d'>('30d');
+  const [summary, setSummary] = useState<any>(null);
+  const [regTrends, setRegTrends] = useState<any[]>([]);
+  const [subTrends, setSubTrends] = useState<any>(null);
+  const [activityTab, setActivityTab] = useState<ActivityTab>('registrations');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = async () => {
+  const loadAll = async (range = dateRange) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi.getDashboard();
-      setData(res);
+      const [sum, reg, sub] = await Promise.all([
+        adminApi.getDashboardSummary(range),
+        adminApi.getRegistrationTrends(range),
+        adminApi.getSubscriptionTrends(range),
+      ]);
+      setSummary(sum);
+      setRegTrends(reg.series || []);
+      setSubTrends(sub);
     } catch (err: any) {
-      setError(err.message || 'Failed to load dashboard metrics');
+      setError(err.message || 'Failed to load aggregated dashboard metrics');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadAll(dateRange);
+  }, [dateRange]);
 
-  if (loading) {
+  if (loading && !summary) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 text-slate-400 gap-3">
-        <RefreshCw size={24} className="animate-spin text-orange-500" />
-        <p className="text-xs font-semibold">Loading real-time SaaS statistics...</p>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-24 rounded-2xl bg-white dark:bg-slate-800 animate-pulse border border-slate-200 dark:border-slate-700" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-44 rounded-2xl bg-white dark:bg-slate-800 animate-pulse border border-slate-200 dark:border-slate-700" />
+          ))}
+        </div>
       </div>
     );
   }
 
-  if (error || !data) {
-    return (
-      <div className="bg-red-500/10 border border-red-500/30 p-6 rounded-2xl text-center space-y-3">
-        <AlertTriangle size={32} className="text-red-500 mx-auto" />
-        <p className="text-sm font-bold text-red-400">{error || 'Could not load data'}</p>
-        <button
-          onClick={loadData}
-          className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  const { metrics, upcomingExpirations, recentCustomers, recentPayments } = data;
-
-  const totalSubsCount = metrics.activeSubs + metrics.trialSubs + metrics.pastDueSubs + metrics.expiredSubs + metrics.cancelledSubs || 1;
-  const activePct = Math.round((metrics.activeSubs / totalSubsCount) * 100);
-  const trialPct = Math.round((metrics.trialSubs / totalSubsCount) * 100);
-  const expiredPct = Math.round((metrics.expiredSubs / totalSubsCount) * 100);
+  const m = summary?.metrics || {};
+  const planDist = summary?.planDistribution || [];
+  const upcoming = summary?.upcomingExpirations || [];
+  const recent = summary?.recentActivity || {};
+  const subTotal = Math.max(
+    1,
+    (m.activeSubscriptions || 0) +
+      (m.trialUsers || 0) +
+      (m.expiredSubscriptions || 0) +
+      (m.cancelledSubscriptions || 0) +
+      (m.suspendedSubscriptions || 0)
+  );
+  const activePct = Math.round(((m.activeSubscriptions || 0) / subTotal) * 100);
+  const trialPct = Math.round(((m.trialUsers || 0) / subTotal) * 100);
+  const expiredPct = Math.round(((m.expiredSubscriptions || 0) / subTotal) * 100);
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
+    <div className="space-y-5">
+      {/* Header & Range Selector */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <span>SaaS Overview & Revenue Dashboard</span>
+          <h1 className="text-xl font-black text-slate-900 dark:text-slate-100">
+            SaaS Platform Overview
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Real-time subscriber health, recurring revenue, and subscription operations
+            Real-time MongoDB aggregations across accounts, subscriptions, licensing &amp; MRR (customer shop data stays local).
           </p>
         </div>
-
-        {/* Action Shortcuts */}
         <div className="flex items-center gap-2">
+          <div className="inline-flex bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 text-xs">
+            {(['7d', '30d', '90d'] as const).map((r) => (
+              <button
+                key={r}
+                onClick={() => setDateRange(r)}
+                className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                  dateRange === r
+                    ? 'bg-orange-600 text-white'
+                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {r.toUpperCase()}
+              </button>
+            ))}
+          </div>
           <button
-            onClick={() => onNavigate('payments')}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+            onClick={() => loadAll(dateRange)}
+            className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-orange-500 transition"
+            title="Refresh Aggregations"
           >
-            <PlusCircle size={14} />
-            <span>Record Payment</span>
-          </button>
-          <button
-            onClick={() => onNavigate('plans')}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-700"
-          >
-            <span>Manage Plans</span>
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
-      {/* 1. Core KPIs Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* MRR */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Monthly Recurring (MRR)</span>
-            <div className="p-2 bg-orange-500/10 text-orange-500 rounded-xl">
-              <DollarSign size={16} />
-            </div>
+      {error && (
+        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-400">
+          {error}
+        </div>
+      )}
+
+      {/* 1. Primary KPI Cards (10 Spec Metrics) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-1">
+          <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase">
+            <span>Total Users</span>
+            <Users size={15} className="text-blue-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-slate-100">
-            ₹{metrics.mrr.toLocaleString('en-IN')}
-          </p>
-          <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-            <TrendingUp size={12} />
-            <span>ARR: ₹{metrics.arr.toLocaleString('en-IN')}</span>
-          </p>
+          <p className="text-2xl font-black text-slate-900 dark:text-slate-100">{m.totalUsers ?? 0}</p>
+          <p className="text-[11px] text-slate-500">+{m.newRegistrations ?? 0} in last {dateRange}</p>
         </div>
 
-        {/* Total Customers */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Total Customers</span>
-            <div className="p-2 bg-blue-500/10 text-blue-500 rounded-xl">
-              <Users size={16} />
-            </div>
-          </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-slate-100">
-            {metrics.totalCustomers}
-          </p>
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-            <span className="text-emerald-500 font-bold">{metrics.activeSubs} Active</span>
-            <span>•</span>
-            <span className="text-amber-500 font-bold">{metrics.trialSubs} Trialing</span>
-          </div>
-        </div>
-
-        {/* Total Collected Revenue */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Total Revenue</span>
-            <div className="p-2 bg-emerald-500/10 text-emerald-500 rounded-xl">
-              <CreditCard size={16} />
-            </div>
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-1">
+          <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase">
+            <span>Verification</span>
+            <CheckCircle2 size={15} className="text-emerald-500" />
           </div>
           <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-            ₹{metrics.totalRevenue.toLocaleString('en-IN')}
+            {m.verifiedUsers ?? 0}
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-            Paid conversions: <strong>{metrics.conversionRate}</strong>
+          <p className="text-[11px] text-amber-500 flex items-center gap-1 font-semibold">
+            <MailWarning size={12} /> {m.unverifiedUsers ?? 0} unverified
           </p>
         </div>
 
-        {/* Failed / At-Risk Subscriptions */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">At-Risk Subscriptions</span>
-            <div className="p-2 bg-red-500/10 text-red-500 rounded-xl">
-              <AlertTriangle size={16} />
-            </div>
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-1">
+          <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase">
+            <span>Subscriptions</span>
+            <TrendingUp size={15} className="text-orange-500" />
+          </div>
+          <p className="text-2xl font-black text-slate-900 dark:text-slate-100">
+            {m.activeSubscriptions ?? 0} <span className="text-xs font-semibold text-slate-400">Active</span>
+          </p>
+          <p className="text-[11px] text-slate-500">
+            {m.trialUsers ?? 0} Trial &bull; {m.expiredSubscriptions ?? 0} Expired &bull; {m.cancelledSubscriptions ?? 0} Cancelled
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-1">
+          <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase">
+            <span>MRR (Est.)</span>
+            <CreditCard size={15} className="text-emerald-500" />
+          </div>
+          <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+            ₹{(m.mrr ?? 0).toLocaleString('en-IN')}
+          </p>
+          <p className="text-[11px] text-slate-500">
+            Collected: ₹{(m.totalRevenue ?? 0).toLocaleString('en-IN')} ({m.conversionRate || '0%'})
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-1 col-span-2 md:col-span-1">
+          <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase">
+            <span>Suspended / Risk</span>
+            <ShieldOff size={15} className="text-red-500" />
           </div>
           <p className="text-2xl font-black text-red-600 dark:text-red-400">
-            {metrics.pastDueSubs + metrics.expiredSubs}
+            {m.suspendedAccounts ?? 0}
           </p>
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="text-red-400 font-bold">{metrics.expiredSubs} Expired</span>
-            <span>•</span>
-            <span className="text-amber-400 font-bold">{metrics.pastDueSubs} Past Due</span>
+          <p className="text-[11px] text-slate-500">
+            {m.pendingPayments ?? 0} payment approval(s) waiting
+          </p>
+        </div>
+      </div>
+
+      {/* 2. Five Analytics Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Chart 1: Registration Trends */}
+        <MiniBarChart
+          title="1. User Registration Trends"
+          subtitle={`Daily signups vs email verified (${dateRange})`}
+          data={regTrends}
+          primaryKey="registrations"
+          secondaryKey="verified"
+          primaryColor="bg-blue-500"
+          secondaryColor="bg-emerald-500"
+          primaryLabel="Registered"
+          secondaryLabel="Verified"
+        />
+
+        {/* Chart 2: Subscription Growth */}
+        <MiniBarChart
+          title="2. Subscription Growth"
+          subtitle={`Total vs Paid plan subscriptions (${dateRange})`}
+          data={subTrends?.subscriptionGrowth || []}
+          primaryKey="total"
+          secondaryKey="paid"
+          primaryColor="bg-orange-500"
+          secondaryColor="bg-emerald-500"
+          primaryLabel="Total"
+          secondaryLabel="Paid"
+        />
+
+        {/* Chart 3: Payment Trends */}
+        <MiniBarChart
+          title="3. Payment Trends"
+          subtitle={`Daily collected revenue (₹) vs failed count (${dateRange})`}
+          data={subTrends?.paymentTrends || []}
+          primaryKey="successfulAmount"
+          secondaryKey="failedCount"
+          primaryColor="bg-emerald-500"
+          secondaryColor="bg-red-500"
+          primaryLabel="Revenue"
+          secondaryLabel="Failed"
+          formatVal={(v) => `₹${v}`}
+        />
+
+        {/* Charts 4 & 5: Active vs Expired + Plan Distribution */}
+        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <BarChart3 size={14} className="text-orange-500" />
+                <span>4. Active vs Expired Subscriptions</span>
+              </h3>
+              <span className="text-[11px] text-slate-400">{subTotal} total tracked</span>
+            </div>
+            <div className="h-3 w-full bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden flex">
+              <div style={{ width: `${activePct}%` }} className="bg-emerald-500" title={`Active: ${activePct}%`} />
+              <div style={{ width: `${trialPct}%` }} className="bg-amber-500" title={`Trial: ${trialPct}%`} />
+              <div style={{ width: `${expiredPct}%` }} className="bg-red-500" title={`Expired: ${expiredPct}%`} />
+            </div>
+            <div className="flex flex-wrap gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+              <span>Active: <strong>{m.activeSubscriptions ?? 0}</strong></span>
+              <span>Trial: <strong>{m.trialUsers ?? 0}</strong></span>
+              <span>Expired: <strong>{m.expiredSubscriptions ?? 0}</strong></span>
+              <span>Cancelled: <strong>{m.cancelledSubscriptions ?? 0}</strong></span>
+              <span>Suspended: <strong>{m.suspendedSubscriptions ?? 0}</strong></span>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-700/60 space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              5. Plan Distribution
+            </h3>
+            {planDist.length === 0 ? (
+              <p className="text-xs text-slate-400">No subscriptions mapped yet.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {planDist.map((p: any) => {
+                  const pct = Math.min(100, Math.round((p.totalCount / subTotal) * 100));
+                  return (
+                    <div key={p.planSlug} className="space-y-0.5 text-[11px]">
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">{p.planName}</span>
+                        <span className="text-slate-500">{p.activeCount} active / {p.totalCount} total</span>
+                      </div>
+                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                        <div style={{ width: `${pct}%` }} className="h-full bg-orange-500 rounded-full" />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 2. Subscription Breakdown Bar */}
-      <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-            Subscription Lifecycle Distribution
-          </h2>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {metrics.activeSubs + metrics.trialSubs} current active accounts
-          </span>
-        </div>
-
-        {/* Visual Progress Stack */}
-        <div className="h-3 w-full bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden flex">
-          <div style={{ width: `${activePct}%` }} className="bg-emerald-500 transition-all" title={`Active: ${activePct}%`} />
-          <div style={{ width: `${trialPct}%` }} className="bg-amber-500 transition-all" title={`Trial: ${trialPct}%`} />
-          <div style={{ width: `${expiredPct}%` }} className="bg-red-500 transition-all" title={`Expired: ${expiredPct}%`} />
-        </div>
-
-        {/* Legend */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-            <span className="text-slate-600 dark:text-slate-300">Active Paid: <strong>{metrics.activeSubs}</strong></span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-            <span className="text-slate-600 dark:text-slate-300">14-Day Trial: <strong>{metrics.trialSubs}</strong></span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
-            <span className="text-slate-600 dark:text-slate-300">Expired: <strong>{metrics.expiredSubs}</strong></span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />
-            <span className="text-slate-600 dark:text-slate-300">Cancelled: <strong>{metrics.cancelledSubs}</strong></span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Upcoming Expirations Alert */}
+      {/* 3. Upcoming Expirations (Next 7 Days) */}
       <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-amber-500">
@@ -223,139 +403,121 @@ export function OverviewModule({ onNavigate, onExtendSubModal }: Props) {
             </h2>
           </div>
           <span className="text-[11px] bg-amber-500/10 text-amber-500 px-2.5 py-0.5 rounded-full font-bold border border-amber-500/20">
-            {upcomingExpirations.length} expiring soon
+            {upcoming.length} expiring soon
           </span>
         </div>
 
-        {upcomingExpirations.length === 0 ? (
-          <p className="text-xs text-slate-400 text-center py-4">
-            ✓ No customer subscriptions expiring within the next 7 days.
+        {upcoming.length === 0 ? (
+          <p className="text-xs text-slate-400 text-center py-3">
+            No paid subscriptions expiring in the next 7 days.
           </p>
         ) : (
           <div className="space-y-2">
-            {upcomingExpirations.map((sub: SaaSSubscription) => (
+            {upcoming.map((sub: any) => (
               <div
                 key={sub.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/40 text-xs gap-2"
               >
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 dark:text-slate-100">
-                      {sub.customerName}
-                    </span>
-                    <span className="text-[10px] bg-slate-200 dark:bg-slate-700 px-2 py-0.5 rounded text-slate-600 dark:text-slate-300 font-semibold">
-                      {sub.planName}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {sub.customerEmail} • Expires: {new Date(sub.currentPeriodEnd).toLocaleDateString()}
+                  <span className="font-bold text-slate-900 dark:text-slate-100">{sub.customerName}</span>
+                  <span className="ml-2 text-[10px] bg-slate-200 dark:bg-slate-700 px-2 py-0.5 rounded font-semibold">
+                    {sub.planName}
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {sub.customerEmail} &bull; Expires: {new Date(sub.currentPeriodEnd).toLocaleDateString()}
                   </p>
                 </div>
-
-                <div className="flex items-center gap-2 self-end sm:self-auto">
-                  <button
-                    onClick={() => onExtendSubModal(sub)}
-                    className="px-3 py-1.5 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 active:scale-95 shadow-sm"
-                  >
-                    <span>+ Extend Days</span>
-                  </button>
-                </div>
+                <button
+                  onClick={() => onExtendSubModal(sub)}
+                  className="px-3 py-1.5 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-xs font-bold self-end sm:self-auto"
+                >
+                  + Extend Days
+                </button>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* 4. Two Column Grid: Recent Registrations & Recent Payments */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Recent Customer Registrations */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <Users size={16} className="text-blue-500" />
-              <span>Recent Registrations</span>
-            </h2>
-            <button
-              onClick={() => onNavigate('customers')}
-              className="text-xs text-orange-500 hover:underline flex items-center gap-0.5 font-bold"
-            >
-              <span>View All</span>
-              <ArrowUpRight size={13} />
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {recentCustomers.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-4">No registered customers yet.</p>
-            ) : (
-              recentCustomers.map((c: any) => (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/40 text-xs"
-                >
-                  <div>
-                    <p className="font-bold text-slate-900 dark:text-slate-100">{c.name}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{c.email} • {c.businessName || 'Chicken Stall'}</p>
-                  </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
-                    c.status === 'active'
-                      ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
-                      : 'bg-red-500/10 text-red-500 border border-red-500/20'
-                  }`}>
-                    {c.status}
-                  </span>
-                </div>
-              ))
-            )}
+      {/* 4. Multi-Stream Recent Activity */}
+      <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-3">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Activity size={16} className="text-orange-500" />
+            <span>Recent SaaS Activity</span>
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'registrations', label: 'Users' },
+              { id: 'verifications', label: 'Verified' },
+              { id: 'purchases', label: 'Purchases' },
+              { id: 'expirations', label: 'Expired' },
+              { id: 'failedPayments', label: 'Failed Payments' },
+              { id: 'adminActions', label: 'Admin Actions' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setActivityTab(t.id as ActivityTab)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                  activityTab === t.id
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Recent Payment Activity */}
-        <div className="bg-white dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <CreditCard size={16} className="text-emerald-500" />
-              <span>Recent Payments</span>
-            </h2>
-            <button
-              onClick={() => onNavigate('payments')}
-              className="text-xs text-orange-500 hover:underline flex items-center gap-0.5 font-bold"
-            >
-              <span>View All</span>
-              <ArrowUpRight size={13} />
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {recentPayments.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-4">No payment transactions yet.</p>
-            ) : (
-              recentPayments.map((p: any) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/40 text-xs"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">₹{p.amount}</span>
-                      <span className="text-[10px] bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded text-slate-700 dark:text-slate-300 font-semibold uppercase">
-                        {p.paymentMethod}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {p.customerName} • {new Date(p.createdAt).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <span className="text-[10px] font-mono text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">
-                    {p.receiptNumber}
-                  </span>
+        <div className="space-y-2 text-xs">
+          {(recent[activityTab] || []).length === 0 ? (
+            <p className="text-center text-slate-400 py-5">No recent records in this category.</p>
+          ) : (
+            (recent[activityTab] || []).map((item: any, idx: number) => (
+              <div
+                key={item.id || idx}
+                className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/40"
+              >
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-slate-100">
+                    {item.action || item.planName || item.name || item.customerEmail || item.email}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {item.actorEmail
+                      ? `${item.actorEmail} (${item.actorRole}) → ${item.targetLabel || item.targetType}`
+                      : item.receiptNumber
+                      ? `${item.customerEmail} • ₹${item.amount} • ${item.receiptNumber}`
+                      : item.rejectionReason
+                      ? `${item.customerEmail} • ${item.rejectionReason}`
+                      : item.email || item.customerEmail}
+                  </p>
                 </div>
-              ))
-            )}
-          </div>
+                <span className="text-[10px] text-slate-400 whitespace-nowrap ml-2">
+                  {new Date(
+                    item.verifiedAt || item.currentPeriodEnd || item.createdAt
+                  ).toLocaleString()}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="flex justify-end gap-4 pt-1 text-xs">
+          <button
+            onClick={() => onNavigate('users')}
+            className="text-orange-500 hover:underline font-bold inline-flex items-center gap-0.5"
+          >
+            Manage Users <ArrowUpRight size={13} />
+          </button>
+          <button
+            onClick={() => onNavigate('payments')}
+            className="text-orange-500 hover:underline font-bold inline-flex items-center gap-0.5"
+          >
+            View Payments <ArrowUpRight size={13} />
+          </button>
         </div>
       </div>
     </div>
   );
 }
-

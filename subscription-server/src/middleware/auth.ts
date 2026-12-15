@@ -40,9 +40,9 @@ export async function authenticateJwt(
       return;
     }
 
-    if (user.accountStatus === 'suspended') {
+    if (user.accountStatus === 'suspended' || user.accountStatus === 'deleted') {
       res.status(403).json({
-        error: 'Your account has been suspended by administration.',
+        error: 'Your account has been suspended or deactivated by administration.',
         code: 'ACCOUNT_SUSPENDED',
       });
       return;

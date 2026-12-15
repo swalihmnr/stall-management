@@ -136,7 +136,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
   const loadBackupHistoryFromServer = useCallback(async (customUrl?: string, customSecret?: string) => {
     try {
-      const url = customUrl || apiUrl;
+      const url = (customUrl ?? apiUrl).trim();
+      if (!url) return;
       const sec = customSecret !== undefined ? customSecret : apiSecret;
       const endpoint = `${url.replace(/\/$/, '')}/api/backup/history`;
       const headers: Record<string, string> = {};
@@ -154,7 +155,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
   const loadServerAutoBackupSettings = useCallback(async (customUrl?: string, customSecret?: string) => {
     try {
-      const url = customUrl || apiUrl;
+      const url = (customUrl ?? apiUrl).trim();
+      if (!url) return;
       const sec = customSecret !== undefined ? customSecret : apiSecret;
       const endpoint = `${url.replace(/\/$/, '')}/api/backup/email-settings`;
       const headers: Record<string, string> = {};

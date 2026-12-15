@@ -1,8 +1,9 @@
-const CACHE_NAME = 'chicken-stall-v2';
+const CACHE_NAME = 'chicken-stall-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/favicon.svg',
   '/icon-192.png',
   '/icon-512.png'
 ];
@@ -32,10 +33,14 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
-  // Do not intercept or cache API requests
-  if (url.pathname.startsWith('/api/')) {
+  // Do not intercept API requests or cross-origin requests (e.g., Render License Server)
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 

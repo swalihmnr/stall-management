@@ -6,6 +6,7 @@ import { getDatabaseHealth } from './config/database.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import v1Router from './routes/v1/index.js';
+import adminRouter from './routes/admin/index.js';
 
 export function createApp() {
   const app = express();
@@ -29,7 +30,14 @@ export function createApp() {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Razorpay-Signature'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Idempotency-Key',
+        'X-Razorpay-Signature',
+        'X-Razorpay-Event-Id',
+        'X-CSRF-Token',
+      ],
     })
   );
 
@@ -48,6 +56,7 @@ export function createApp() {
   });
 
   app.use('/api/v1', apiLimiter, v1Router);
+  app.use('/api/admin', apiLimiter, adminRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

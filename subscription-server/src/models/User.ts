@@ -1,7 +1,13 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type UserRole = 'customer' | 'admin' | 'super_admin' | 'support_staff' | 'finance_manager';
-export type AccountStatus = 'active' | 'suspended' | 'pending';
+export type UserRole =
+  | 'customer'
+  | 'admin'
+  | 'super_admin'
+  | 'support_staff'
+  | 'support_admin'
+  | 'finance_manager';
+export type AccountStatus = 'active' | 'suspended' | 'pending' | 'deleted';
 export type VerificationStatus = 'unverified' | 'verified';
 
 export interface IUser extends Document {
@@ -15,6 +21,7 @@ export interface IUser extends Document {
   verificationStatus: VerificationStatus;
   verifiedAt: Date | null;
   lastLoginAt: Date | null;
+  deletedAt?: Date | null;
   adminNotes: string;
   legacyCustomerId?: string;
   createdAt: Date;
@@ -29,14 +36,14 @@ const UserSchema = new Schema<IUser>(
     passwordHash: { type: String, required: true },
     role: {
       type: String,
-      enum: ['customer', 'admin', 'super_admin', 'support_staff', 'finance_manager'],
+      enum: ['customer', 'admin', 'super_admin', 'support_staff', 'support_admin', 'finance_manager'],
       default: 'customer',
       index: true,
     },
     permissions: { type: [String], default: [] },
     accountStatus: {
       type: String,
-      enum: ['active', 'suspended', 'pending'],
+      enum: ['active', 'suspended', 'pending', 'deleted'],
       default: 'active',
       index: true,
     },
@@ -48,11 +55,15 @@ const UserSchema = new Schema<IUser>(
     },
     verifiedAt: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },
+    deletedAt: { type: Date, default: null },
     adminNotes: { type: String, default: '', maxlength: 2000 },
     legacyCustomerId: { type: String, sparse: true, index: true },
   },
   { timestamps: true, collection: 'users' }
 );
+
+UserSchema.index({ createdAt: -1, _id: -1 });
+UserSchema.index({ role: 1, accountStatus: 1, verificationStatus: 1 });
 
 export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', UserSchema);
 

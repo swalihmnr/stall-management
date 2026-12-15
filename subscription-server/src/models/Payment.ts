@@ -40,6 +40,7 @@ export interface IPayment extends Document {
   reviewedByAdminId?: Types.ObjectId | null;
   reviewedAt?: Date | null;
   notes?: string | null;
+  notifiedEvents?: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -82,6 +83,7 @@ const PaymentSchema = new Schema<IPayment>(
     reviewedByAdminId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     reviewedAt: { type: Date, default: null },
     notes: { type: String, default: null, maxlength: 1000 },
+    notifiedEvents: { type: [String], default: [] },
   },
   { timestamps: true, collection: 'payments' }
 );

@@ -48,7 +48,7 @@
       "pricePerKg": 220,
       "totalAmount": 484,
       "paymentMethod": "cash",
-      "createdAt": 1796901140777
+      "createdAt": 1797326822587
     },
     "sale_sch_2": {
       "id": "sale_sch_2",
@@ -58,7 +58,7 @@
       "pricePerKg": 220,
       "totalAmount": 330,
       "paymentMethod": "upi",
-      "createdAt": 1796901140777
+      "createdAt": 1797326822587
     },
     "sale_1794836713424_usi9a": {
       "id": "sale_1794836713424_usi9a",
@@ -70,6 +70,17 @@
       "paymentMethod": "cash",
       "createdAt": 1794836713425,
       "synced": false
+    },
+    "1797328504722_8v4hwr": {
+      "weight": 4,
+      "pieces": 2,
+      "pricePerKg": 45,
+      "totalAmount": 180,
+      "paymentMethod": "cash",
+      "id": "1797328504722_8v4hwr",
+      "date": "2026-12-15",
+      "createdAt": 1797328504722,
+      "synced": true
     }
   },
   "expenses": {
@@ -79,7 +90,7 @@
       "amount": 200,
       "category": "Feed / Grain",
       "description": "Organic broiler feed",
-      "createdAt": 1796901140777
+      "createdAt": 1797326822587
     },
     "exp_1794836731214_8y0iq": {
       "id": "exp_1794836731214_8y0iq",
@@ -112,7 +123,7 @@
       "chickenRate": 220,
       "closingWeightKg": 156.3,
       "closingBirds": 78,
-      "createdAt": 1796901140777
+      "createdAt": 1797326822587
     },
     "stock_2026-11-16": {
       "id": "stock_2026-11-16",
@@ -124,19 +135,32 @@
       "pricePerKg": 220,
       "createdAt": 1794836704483,
       "synced": false
+    },
+    "1797328470881_rz4s3h": {
+      "date": "2026-12-15",
+      "openingStock": 0,
+      "openingQty": 0,
+      "purchased": 34,
+      "purchasedQty": 12,
+      "pricePerKg": 45,
+      "id": "1797328470881_rz4s3h",
+      "createdAt": 1797328470881,
+      "synced": true
     }
   },
   "settings": {
     "backupEmail": "owner@chickenstall.com",
     "backupEmailEnabled": true,
-    "lastBackupTime": "2026-12-10T11:12:20.782Z",
-    "lastBackupStatus": "success",
+    "lastBackupTime": "2026-12-15T09:57:36.527Z",
+    "lastBackupStatus": "failed",
     "backupFrequency": "daily",
     "backupTime": "21:00",
     "backupTimezone": "Asia/Kolkata",
     "backupFormat": "json",
-    "lastBackupMessage": "Complete JSON archive (chicken_stall_backup_2026-12-10.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com.",
-    "backupDayOfWeek": 0
+    "lastBackupMessage": "Google Apps Script email delivery failed (Email could not be sent). File saved locally on server.",
+    "backupDayOfWeek": 0,
+    "shopName": "Chicken Stall",
+    "shopLogo": "🐓"
   },
   "backupHistory": [
     {
@@ -332,6 +356,118 @@
         "stock": 0
       },
       "message": "Complete JSON archive (chicken_stall_test_1796901140789.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797003000994",
+      "timestamp": "2026-12-11T15:30:00.951Z",
+      "status": "success",
+      "type": "scheduled",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "3.3 KB",
+      "recordCount": {
+        "sales": 7,
+        "expenses": 2,
+        "stock": 3
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-12-11.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797080280624",
+      "timestamp": "2026-12-12T12:58:00.624Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "3.3 KB",
+      "recordCount": {
+        "sales": 7,
+        "expenses": 2,
+        "stock": 3
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-12-12.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797080280628",
+      "timestamp": "2026-12-12T12:58:00.628Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1797080280628.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797326822594",
+      "timestamp": "2026-12-15T09:27:02.594Z",
+      "status": "success",
+      "type": "manual",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "3.3 KB",
+      "recordCount": {
+        "sales": 7,
+        "expenses": 2,
+        "stock": 3
+      },
+      "message": "Complete JSON archive (chicken_stall_backup_2026-12-15.json, 3.3 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797326822599",
+      "timestamp": "2026-12-15T09:27:02.598Z",
+      "status": "success",
+      "type": "test",
+      "recipient": "owner@chickenstall.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Complete JSON archive (chicken_stall_test_1797326822598.json, 0.5 KB) generated and verified on server. Configure SMTP credentials in server/.env to enable live delivery to owner@chickenstall.com."
+    },
+    {
+      "id": "bk_1797328581316",
+      "timestamp": "2026-12-15T09:56:19.346Z",
+      "status": "failed",
+      "type": "test",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "0.5 KB",
+      "recordCount": {
+        "sales": 0,
+        "expenses": 0,
+        "stock": 0
+      },
+      "message": "Google Apps Script email delivery failed (Email could not be sent). File saved locally on server."
+    },
+    {
+      "id": "bk_1797328592464",
+      "timestamp": "2026-12-15T09:56:30.785Z",
+      "status": "failed",
+      "type": "manual",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "3.8 KB",
+      "recordCount": {
+        "sales": 8,
+        "expenses": 2,
+        "stock": 4
+      },
+      "message": "Google Apps Script email delivery failed (Email could not be sent). File saved locally on server."
+    },
+    {
+      "id": "bk_1797328658254",
+      "timestamp": "2026-12-15T09:57:36.527Z",
+      "status": "failed",
+      "type": "manual",
+      "recipient": "swalimohd048@gmail.com",
+      "fileSize": "3.8 KB",
+      "recordCount": {
+        "sales": 8,
+        "expenses": 2,
+        "stock": 4
+      },
+      "message": "Google Apps Script email delivery failed (Email could not be sent). File saved locally on server."
     }
   ]
 }

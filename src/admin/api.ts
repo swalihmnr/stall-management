@@ -10,69 +10,84 @@ import {
 } from '../../shared/src/types';
 import { getSubscriptionBaseUrl } from '../services/subscriptionApi';
 
-const ADMIN_TOKEN_KEY = 'chicken_stall_admin_token';
-const ADMIN_REFRESH_KEY = 'chicken_stall_admin_refresh_token';
+// Hold CSRF token strictly in JS memory (never localStorage or sessionStorage).
+let memoryCsrfToken: string | null = null;
 
-export function getAdminToken(): string | null {
-  return localStorage.getItem(ADMIN_TOKEN_KEY);
+export function setMemoryCsrfToken(token: string | null): void {
+  memoryCsrfToken = token;
 }
 
-export function setAdminToken(token: string, refreshToken?: string): void {
-  localStorage.setItem(ADMIN_TOKEN_KEY, token);
-  if (refreshToken) {
-    localStorage.setItem(ADMIN_REFRESH_KEY, refreshToken);
+export function clearLegacyAdminStorage(): void {
+  try {
+    localStorage.removeItem('chicken_stall_admin_token');
+    localStorage.removeItem('chicken_stall_admin_refresh_token');
+  } catch {
+    // Ignore storage unavailability
   }
 }
 
-export function clearAdminToken(): void {
-  localStorage.removeItem(ADMIN_TOKEN_KEY);
-  localStorage.removeItem(ADMIN_REFRESH_KEY);
-}
-
-async function refreshAdminToken(): Promise<string | null> {
-  const rt = localStorage.getItem(ADMIN_REFRESH_KEY);
-  if (!rt) return null;
+async function refreshCookieSession(): Promise<boolean> {
   try {
-    const res = await fetch(`${getSubscriptionBaseUrl()}/api/v1/auth/refresh`, {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memoryCsrfToken) {
+      headers['X-CSRF-Token'] = memoryCsrfToken;
+    }
+    const res = await fetch(`${getSubscriptionBaseUrl()}/api/admin/auth/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: rt }),
+      credentials: 'include',
+      headers,
     });
     if (!res.ok) {
-      clearAdminToken();
-      return null;
+      memoryCsrfToken = null;
+      return false;
     }
-    const data = await res.json();
-    if (data?.tokens?.accessToken) {
-      setAdminToken(data.tokens.accessToken, data.tokens.refreshToken);
-      return data.tokens.accessToken;
+    const data = await res.json().catch(() => ({}));
+    if (data?.csrfToken) {
+      memoryCsrfToken = data.csrfToken;
     }
-    return null;
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
-async function adminFetch<T>(endpoint: string, options: RequestInit = {}, v1Prefix = '/api/v1/admin'): Promise<T> {
+async function adminFetch<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  prefix = '/api/admin'
+): Promise<T> {
   const base = getSubscriptionBaseUrl();
-  const buildHeaders = (token: string | null): Record<string, string> => ({
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string>),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  });
+  const method = (options.method || 'GET').toUpperCase();
 
-  let token = getAdminToken();
-  let res = await fetch(`${base}${v1Prefix}${endpoint}`, {
+  const buildHeaders = (): Record<string, string> => {
+    const h: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string>),
+    };
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && memoryCsrfToken) {
+      h['X-CSRF-Token'] = memoryCsrfToken;
+    }
+    return h;
+  };
+
+  let res = await fetch(`${base}${prefix}${endpoint}`, {
     ...options,
-    headers: buildHeaders(token),
+    credentials: 'include',
+    headers: buildHeaders(),
   });
 
-  if (res.status === 401 && !endpoint.includes('/login')) {
-    const renewed = await refreshAdminToken();
-    if (renewed) {
-      res = await fetch(`${base}${v1Prefix}${endpoint}`, {
+  if (
+    res.status === 401 &&
+    !endpoint.includes('/auth/verify-email') &&
+    !endpoint.includes('/auth/request-verification') &&
+    !endpoint.includes('/auth/refresh')
+  ) {
+    const refreshed = await refreshCookieSession();
+    if (refreshed) {
+      res = await fetch(`${base}${prefix}${endpoint}`, {
         ...options,
-        headers: buildHeaders(renewed),
+        credentials: 'include',
+        headers: buildHeaders(),
       });
     }
   }
@@ -84,7 +99,10 @@ async function adminFetch<T>(endpoint: string, options: RequestInit = {}, v1Pref
   return data;
 }
 
-function normalizePlan(p: any): SaaSPlan {
+function normalizePlan(p: any): SaaSPlan & {
+  subscriberCount?: number;
+  activeSubscriberCount?: number;
+} {
   return {
     id: p._id || p.id,
     name: p.name,
@@ -100,368 +118,407 @@ function normalizePlan(p: any): SaaSPlan {
     displayOrder: p.displayOrder ?? 0,
     isActive: p.isActive ?? true,
     isArchived: p.isArchived ?? false,
-    createdAt: p.createdAt,
-    updatedAt: p.updatedAt,
+    createdAt: p.createdAt ?? '',
+    updatedAt: p.updatedAt ?? '',
+    subscriberCount: p.subscriberCount ?? 0,
+    activeSubscriberCount: p.activeSubscriberCount ?? 0,
   };
 }
 
-function normalizeCustomer(c: any): SaaSCustomer {
-  return {
-    id: c._id || c.id,
-    name: c.name,
-    email: c.email,
-    phone: c.phone || '',
-    businessName: c.businessName || '',
-    status: c.accountStatus || c.status || 'active',
-    isEmailVerified: c.verificationStatus === 'verified',
-    emailVerifiedAt: c.verifiedAt || undefined,
-    devices: [],
-    adminNotes: c.adminNotes || '',
-    createdAt: c.createdAt,
-    updatedAt: c.updatedAt,
-  };
-}
-
-function normalizeSubscription(s: any): SaaSSubscription {
-  return {
-    id: s._id || s.id,
-    customerId: s.userId?._id || s.userId || s.customerId,
-    customerEmail: s.userId?.email || s.customerEmail || '',
-    customerName: s.shopId?.name ? `${s.userId?.name || 'Owner'} — ${s.shopId.name}` : (s.userId?.name || s.customerName || 'Shop'),
-    planId: s.planId?._id || s.planId,
-    planName: s.planName,
-    status: s.status,
-    billingInterval: s.billingInterval,
-    amount: s.amount ?? 0,
-    currency: s.currency || 'INR',
-    startDate: s.startDate,
-    currentPeriodStart: s.currentPeriodStart,
-    currentPeriodEnd: s.currentPeriodEnd,
-    gracePeriodEnd: s.gracePeriodEnd,
-    cancelledAt: s.cancelledAt || null,
-    cancelReason: s.cancelReason || null,
-    rejectionReason: s.rejectionReason || null,
-    autoRenew: Boolean(s.autoRenew),
-    latestPaymentId: s.latestPaymentId || null,
-    history: s.history || [],
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-  };
-}
-
-function normalizePayment(p: any): SaaSPayment {
-  return {
-    id: p._id || p.id,
-    customerId: p.userId?._id || p.userId || p.customerId,
-    customerEmail: p.userId?.email || p.customerEmail || '',
-    customerName: p.shopId?.name ? `${p.userId?.name || 'Owner'} (${p.shopId.name})` : (p.userId?.name || p.customerName || ''),
-    subscriptionId: p.subscriptionId?._id || p.subscriptionId || '',
-    planId: p.planId?._id || p.planId || '',
-    planName: p.planName,
-    amount: p.amount,
-    currency: p.currency || 'INR',
-    paymentMethod: p.method || p.paymentMethod || 'upi_manual',
-    status: p.status,
-    transactionReference: p.transactionReference,
-    receiptNumber: p.receiptNumber,
-    recordedBy: p.recordedBy || 'customer',
-    proofNote: p.proofNote || null,
-    rejectionReason: p.rejectionReason || null,
-    notes: p.notes || null,
-    createdAt: p.createdAt,
-  };
+export interface PaginatedUsersParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  verificationStatus?: string;
+  accountStatus?: string;
+  subscriptionStatus?: string;
+  planId?: string;
+  registeredFrom?: string;
+  registeredTo?: string;
+  expiryFrom?: string;
+  expiryTo?: string;
 }
 
 export const adminApi = {
-  // Auth
-  login: async (email: string, password: string) => {
-    const res = await adminFetch<{ success: boolean; tokens: { accessToken: string; refreshToken: string }; user: any }>(
-      '/login',
-      { method: 'POST', body: JSON.stringify({ email, password }) },
-      '/api/v1/auth'
+  // ── Cookie + Email OTP Auth ─────────────────────────────────────────────────
+  requestVerificationOtp: async (email: string) =>
+    adminFetch<{
+      success: boolean;
+      message: string;
+      expiresAt?: string;
+      resendAfter?: string;
+      devOtp?: string;
+    }>('/auth/request-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  verifyEmailOtp: async (email: string, otp: string) => {
+    const res = await adminFetch<{ success: boolean; user: SaaSAdminUser; csrfToken: string }>(
+      '/auth/verify-email',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, otp }),
+      }
     );
-    if (!['super_admin', 'admin', 'support_staff', 'finance_manager'].includes(res.user?.role)) {
-      throw new Error('This account does not have Administrator privileges.');
+    if (res.csrfToken) {
+      setMemoryCsrfToken(res.csrfToken);
     }
-    return {
-      success: true,
-      token: res.tokens.accessToken,
-      refreshToken: res.tokens.refreshToken,
-      admin: {
-        id: res.user.id,
-        name: res.user.name,
-        email: res.user.email,
-        role: res.user.role,
-        permissions: res.user.role === 'super_admin' ? ['*'] : [res.user.role],
-        status: res.user.accountStatus,
-        createdAt: res.user.createdAt,
-      } as SaaSAdminUser,
-    };
+    clearLegacyAdminStorage();
+    return res;
   },
 
   getMe: async () => {
-    const res = await adminFetch<{ user: any }>('/me', {}, '/api/v1/auth');
-    if (!['super_admin', 'admin', 'support_staff', 'finance_manager'].includes(res.user?.role)) {
-      throw new Error('Forbidden: not an admin account');
+    const res = await adminFetch<{ user: SaaSAdminUser; csrfToken: string }>('/auth/me');
+    if (res.csrfToken) {
+      setMemoryCsrfToken(res.csrfToken);
     }
-    return {
-      admin: {
-        id: res.user.id,
-        name: res.user.name,
-        email: res.user.email,
-        role: res.user.role,
-        permissions: res.user.role === 'super_admin' ? ['*'] : [res.user.role],
-        status: res.user.accountStatus,
-        createdAt: res.user.createdAt,
-      } as SaaSAdminUser,
-    };
+    clearLegacyAdminStorage();
+    return res;
   },
 
-  // Dashboard
+  logout: async () => {
+    try {
+      await adminFetch<{ success: boolean }>('/auth/logout', { method: 'POST' });
+    } finally {
+      setMemoryCsrfToken(null);
+      clearLegacyAdminStorage();
+    }
+  },
+
+  // ── Dashboard Aggregations ──────────────────────────────────────────────────
+  getDashboardSummary: (dateRange = '30d') =>
+    adminFetch<any>(`/dashboard/summary?dateRange=${encodeURIComponent(dateRange)}`),
+
+  getRegistrationTrends: (dateRange = '30d') =>
+    adminFetch<{ dateRange: string; series: Array<{ date: string; registrations: number; verified: number }> }>(
+      `/dashboard/registration-trends?dateRange=${encodeURIComponent(dateRange)}`
+    ),
+
+  getSubscriptionTrends: (dateRange = '30d') =>
+    adminFetch<{
+      dateRange: string;
+      subscriptionGrowth: Array<{ date: string; total: number; paid: number }>;
+      paymentTrends: Array<{ date: string; successfulAmount: number; successfulCount: number; failedCount: number }>;
+      activeVsExpired: Array<{ status: string; count: number }>;
+    }>(`/dashboard/subscription-trends?dateRange=${encodeURIComponent(dateRange)}`),
+
+  getCacheStats: () => adminFetch<{ stats: any }>('/dashboard/cache-stats'),
+
+  // Compatibility alias for AdminApp header counter
   getDashboard: async () => {
-    const res = await adminFetch<any>('/dashboard');
-    return {
-      metrics: {
-        ...res.metrics,
-        failedPaymentsCount: res.metrics.pendingApprovalsCount || 0,
-        conversionRate:
-          res.metrics.totalShops > 0
-            ? `${Math.round((res.metrics.activeSubs / res.metrics.totalShops) * 100)}%`
-            : '0%',
-      },
-      upcomingExpirations: [] as SaaSSubscription[],
-      recentCustomers: (res.recentCustomers || []).map(normalizeCustomer),
-      recentPayments: (res.recentPayments || []).map(normalizePayment),
-      database: res.database,
-    };
+    const summary = await adminFetch<any>('/dashboard/summary?dateRange=30d');
+    return summary;
   },
 
-  // Customers
-  getCustomers: async (search = '', status = '') => {
-    const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    if (status) params.set('status', status);
-    const res = await adminFetch<{ customers: any[] }>(`/customers?${params.toString()}`);
-    return { customers: (res.customers || []).map(normalizeCustomer) };
-  },
-
-  getCustomerDetails: async (id: string) => {
-    const [custRes, shopsRes, paymentsRes] = await Promise.all([
-      adminApi.getCustomers(),
-      adminApi.getShops(),
-      adminApi.getPayments(),
-    ]);
-    const customer = custRes.customers.find((c) => c.id === id) || custRes.customers[0];
-    const shopEntry = shopsRes.shops.find((s: any) => s.shop?.ownerId?._id === id || s.shop?.ownerId === id);
-    return {
-      customer,
-      subscription: shopEntry?.subscription ? normalizeSubscription(shopEntry.subscription) : null,
-      payments: paymentsRes.payments.filter((p) => p.customerId === id),
-    };
-  },
-
-  updateCustomerStatus: async (id: string, status: 'active' | 'suspended') =>
-    adminFetch<{ success: boolean; customer: any }>(`/customers/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ accountStatus: status }),
-    }),
-
-  updateCustomerNotes: async (_id: string, _adminNotes: string) => ({ success: true }),
-
-  // Shops
-  getShops: async (search = '') =>
-    adminFetch<{ shops: any[] }>(`/shops${search ? `?search=${encodeURIComponent(search)}` : ''}`),
-
-  // Subscriptions
-  getSubscriptions: async (status = '') => {
-    const res = await adminFetch<{ subscriptions: any[] }>(
-      `/subscriptions${status ? `?status=${encodeURIComponent(status)}` : ''}`
-    );
-    return { subscriptions: (res.subscriptions || []).map(normalizeSubscription) };
-  },
-
-  extendSubscription: async (id: string, days: number, reason: string) =>
-    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/extend`, {
-      method: 'POST',
-      body: JSON.stringify({ days, reason }),
-    }),
-
-  changeSubscriptionPlan: async (id: string, planId: string, billingInterval = 'monthly') =>
-    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/change-plan`, {
-      method: 'POST',
-      body: JSON.stringify({ planId, billingInterval }),
-    }),
-
-  suspendSubscription: async (id: string, suspend: boolean, reason: string) =>
-    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/suspend`, {
-      method: 'POST',
-      body: JSON.stringify({ suspend, reason }),
-    }),
-
-  cancelSubscription: async (id: string, reason: string) =>
-    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/cancel`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
-    }),
-
-  // Plans (read on /admin/plans, write on /super-admin/plans)
+  // ── Plans ───────────────────────────────────────────────────────────────────
   getPlans: async () => {
     const res = await adminFetch<{ plans: any[] }>('/plans');
     return { plans: (res.plans || []).map(normalizePlan) };
   },
 
-  createPlan: async (planData: Partial<SaaSPlan>) =>
-    adminFetch<{ success: boolean; plan: any }>(
-      '/plans',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          slug: planData.slug,
-          name: planData.name,
-          description: planData.description,
-          pricing: {
-            monthly: Number(planData.monthlyPrice ?? 0),
-            yearly: Number(planData.yearlyPrice ?? 0),
-            currency: 'INR',
-          },
-          trialDays: Number(planData.trialDays ?? 0),
-          features: planData.features || [],
-          deviceLimit: Number(planData.maxDevices ?? 1),
-          displayOrder: Number(planData.displayOrder ?? 10),
-          isActive: planData.isActive ?? true,
-        }),
-      },
-      '/api/v1/super-admin'
-    ),
-
-  updatePlan: async (id: string, planData: Partial<SaaSPlan>) =>
-    adminFetch<{ success: boolean; plan: any }>(
-      `/plans/${id}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: planData.name,
-          description: planData.description,
-          pricing: {
-            monthly: Number(planData.monthlyPrice ?? 0),
-            yearly: Number(planData.yearlyPrice ?? 0),
-            currency: 'INR',
-          },
-          trialDays: Number(planData.trialDays ?? 0),
-          features: planData.features || [],
-          deviceLimit: Number(planData.maxDevices ?? 1),
-          displayOrder: Number(planData.displayOrder ?? 10),
-          isActive: planData.isActive ?? true,
-        }),
-      },
-      '/api/v1/super-admin'
-    ),
-
-  archivePlan: async (id: string) =>
-    adminFetch<{ success: boolean }>(`/plans/${id}`, { method: 'DELETE' }, '/api/v1/super-admin'),
-
-  // Payments
-  getPayments: async (status = '', search = '') => {
-    const res = await adminFetch<{ payments: any[] }>(
-      `/payments${status ? `?status=${encodeURIComponent(status)}` : ''}`
-    );
-    let mapped = (res.payments || []).map(normalizePayment);
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      mapped = mapped.filter(
-        (p) =>
-          p.customerName.toLowerCase().includes(q) ||
-          p.customerEmail.toLowerCase().includes(q) ||
-          p.transactionReference.toLowerCase().includes(q) ||
-          p.receiptNumber.toLowerCase().includes(q)
-      );
-    }
-    return { payments: mapped };
-  },
-
-  recordManualPayment: async (data: {
-    customerId: string;
-    shopId?: string;
-    planId: string;
-    billingInterval: string;
-    amount: number;
-    paymentMethod: string;
-    transactionReference: string;
-    notes: string;
-  }) => {
-    let shopId = data.shopId;
-    if (!shopId) {
-      const shopsRes = await adminApi.getShops();
-      const match = shopsRes.shops.find(
-        (s: any) => s.shop?.ownerId?._id === data.customerId || s.shop?.ownerId === data.customerId
-      );
-      shopId = match?.shop?._id;
-    }
-    if (!shopId) {
-      throw new Error('Selected customer has no registered shop yet.');
-    }
-    return adminFetch<{ success: boolean; payment: any }>('/payments/manual', {
+  createPlan: async (plan: Partial<SaaSPlan>) =>
+    adminFetch<{ success: boolean; plan: any }>('/plans', {
       method: 'POST',
       body: JSON.stringify({
-        userId: data.customerId,
-        shopId,
-        planId: data.planId,
-        billingInterval: data.billingInterval === 'yearly' ? 'yearly' : 'monthly',
-        amount: data.amount,
-        method: data.paymentMethod === 'cash' || data.paymentMethod === 'manual_bank_transfer' ? data.paymentMethod : 'upi_manual',
-        transactionReference: data.transactionReference,
-        notes: data.notes,
+        slug: plan.slug || (plan.name || 'plan').toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+        name: plan.name,
+        description: plan.description || '',
+        pricing: { monthly: Number(plan.monthlyPrice || 0), yearly: Number(plan.yearlyPrice || 0), currency: 'INR' },
+        trialDays: Number(plan.trialDays || 0),
+        features: plan.features || [],
+        deviceLimit: Number(plan.maxDevices || 1),
+        displayOrder: Number(plan.displayOrder || 0),
+        isActive: plan.isActive ?? true,
       }),
+    }),
+
+  updatePlan: async (id: string, plan: Partial<SaaSPlan>) =>
+    adminFetch<{ success: boolean; plan: any }>(`/plans/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: plan.name,
+        description: plan.description,
+        pricing:
+          plan.monthlyPrice !== undefined || plan.yearlyPrice !== undefined
+            ? { monthly: Number(plan.monthlyPrice || 0), yearly: Number(plan.yearlyPrice || 0), currency: 'INR' }
+            : undefined,
+        trialDays: plan.trialDays !== undefined ? Number(plan.trialDays) : undefined,
+        features: plan.features,
+        deviceLimit: plan.maxDevices !== undefined ? Number(plan.maxDevices) : undefined,
+        displayOrder: plan.displayOrder !== undefined ? Number(plan.displayOrder) : undefined,
+        isActive: plan.isActive,
+      }),
+    }),
+
+  archivePlan: async (id: string, forceArchive = false) =>
+    adminFetch<{ success: boolean; plan: any }>(
+      `/plans/${id}${forceArchive ? '?forceArchive=true' : ''}`,
+      { method: 'DELETE' }
+    ),
+
+  // ── Users & Customer Details (Server-Side Search/Filter/Pagination) ─────────
+  getUsers: async (params: PaginatedUsersParams = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
     });
+    return adminFetch<{
+      users: any[];
+      customers: any[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/users?${qs.toString()}`);
   },
 
-  getPendingPayments: async () => {
-    const res = await adminFetch<{ payments: any[] }>('/payments/pending');
+  // Backward-compatible helper for dropdowns/modals in Subscriptions/Payments
+  getCustomers: async (search = '', status = '', page = 1, limit = 100) => {
+    const res = await adminApi.getUsers({ search, subscriptionStatus: status, page, limit });
     return {
-      payments: (res.payments || []).map((p) => ({
-        ...normalizePayment(p),
-        isEmailVerified: p.userId?.verificationStatus === 'verified',
-      })),
+      customers: res.users as SaaSCustomer[],
+      pagination: res.pagination,
     };
   },
 
-  approvePayment: async (paymentId: string) =>
-    adminFetch<{ success: boolean; message?: string; error?: string }>(`/payments/${paymentId}/approve`, {
+  getUserDetail: (id: string) => adminFetch<any>(`/users/${id}`),
+
+  // Backward-compatible alias
+  getCustomerDetails: async (id: string) => {
+    const d = await adminApi.getUserDetail(id);
+    return {
+      customer: d.user,
+      shops: d.shops || [],
+      subscription: d.primarySubscription,
+      subscriptions: d.subscriptions || [],
+      payments: d.payments || [],
+      licenses: d.licenses || [],
+      devices: d.devices || [],
+      verifications: d.verifications || [],
+    };
+  },
+
+  updateUserStatus: (id: string, status: 'active' | 'suspended' | 'deleted', reason: string) =>
+    adminFetch<{ success: boolean; user: any }>(`/users/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, reason }),
+    }),
+
+  verifyUserManual: (id: string, reason: string) =>
+    adminFetch<{ success: boolean; user: any }>(`/users/${id}/verify-manual`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  resendUserVerification: (id: string) =>
+    adminFetch<{ success: boolean; emailSent: boolean; expiresAt: string }>(
+      `/users/${id}/resend-verification`,
+      { method: 'POST' }
+    ),
+
+  saveCustomerNotes: (id: string, notes: string) =>
+    adminFetch<{ success: boolean }>(`/users/${id}/notes`, {
+      method: 'PATCH',
+      body: JSON.stringify({ notes }),
+    }),
+
+  suspendCustomer: (id: string, reason = 'Suspended by admin dashboard') =>
+    adminApi.updateUserStatus(id, 'suspended', reason),
+
+  activateCustomer: (id: string, reason = 'Reactivated by admin dashboard') =>
+    adminApi.updateUserStatus(id, 'active', reason),
+
+  // ── Subscriptions ───────────────────────────────────────────────────────────
+  getSubscriptions: async (
+    arg:
+      | string
+      | {
+          page?: number;
+          limit?: number;
+          status?: string;
+          planId?: string;
+          search?: string;
+          expiryFrom?: string;
+          expiryTo?: string;
+        } = {}
+  ) => {
+    const params = typeof arg === 'string' ? { status: arg } : arg;
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    const res = await adminFetch<{ subscriptions: any[]; pagination: any }>(`/subscriptions?${qs.toString()}`);
+    return {
+      subscriptions: (res.subscriptions || []).map((s) => ({
+        ...s,
+        id: s.id || s._id,
+        planId: s.planId,
+        currentPeriodEnd: s.currentPeriodEnd,
+        currentPeriodStart: s.currentPeriodStart,
+      })) as SaaSSubscription[],
+      pagination: res.pagination,
+    };
+  },
+
+  suspendSubscription: (id: string, suspend: boolean, reason: string, expectedUpdatedAt?: string) =>
+    adminApi.updateSubscriptionStatus(id, suspend ? 'suspend' : 'reactivate', reason, expectedUpdatedAt),
+
+  getSubscriptionDetail: (id: string) => adminFetch<any>(`/subscriptions/${id}`),
+
+  assignSubscription: (payload: {
+    shopId: string;
+    planId: string;
+    billingInterval: 'monthly' | 'yearly' | 'free';
+    reason: string;
+  }) =>
+    adminFetch<{ success: boolean; subscription: any }>('/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  changeSubscriptionPlan: (
+    id: string,
+    planId: string,
+    billingInterval: string,
+    reason = 'Admin plan adjustment',
+    expectedUpdatedAt?: string
+  ) =>
+    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'change_plan', planId, billingInterval, reason, expectedUpdatedAt }),
+    }),
+
+  updateSubscriptionStatus: (
+    id: string,
+    action: 'suspend' | 'reactivate',
+    reason: string,
+    expectedUpdatedAt?: string
+  ) =>
+    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action, reason, expectedUpdatedAt }),
+    }),
+
+  extendSubscription: (id: string, additionalDays: number, reason: string, expectedUpdatedAt?: string) =>
+    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/extend`, {
+      method: 'POST',
+      body: JSON.stringify({ additionalDays, reason, expectedUpdatedAt }),
+    }),
+
+  cancelSubscription: (id: string, reason: string, expectedUpdatedAt?: string) =>
+    adminFetch<{ success: boolean; subscription: any }>(`/subscriptions/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, expectedUpdatedAt }),
+    }),
+
+  // ── Payments ────────────────────────────────────────────────────────────────
+  getPayments: async (status = '', search = '', page = 1, limit = 50) => {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (status) qs.set('status', status);
+    if (search) qs.set('search', search);
+    const res = await adminFetch<{ payments: any[]; pagination: any }>(`/payments?${qs.toString()}`);
+    return {
+      payments: (res.payments || []).map((p) => ({
+        ...p,
+        id: p._id || p.id,
+        paymentMethod: p.method || p.paymentMethod || 'razorpay',
+      })) as SaaSPayment[],
+      pagination: res.pagination,
+    };
+  },
+
+  getPendingPayments: async () => adminFetch<{ payments: any[] }>('/payments/pending'),
+
+  approvePayment: (paymentId: string) =>
+    adminFetch<{ success: boolean; payment: any; error?: string }>(`/payments/${paymentId}/approve`, {
       method: 'POST',
     }),
 
-  rejectPayment: async (paymentId: string, rejectionReason: string) =>
-    adminFetch<{ success: boolean; message?: string; error?: string }>(`/payments/${paymentId}/reject`, {
+  rejectPayment: (paymentId: string, rejectionReason: string) =>
+    adminFetch<{ success: boolean; payment: any; error?: string }>(`/payments/${paymentId}/reject`, {
       method: 'POST',
       body: JSON.stringify({ rejectionReason }),
     }),
 
-  // Licenses & Devices
-  getLicenses: async () => adminFetch<{ licenses: any[] }>('/licenses'),
-  revokeLicense: async (licenseId: string, reason: string) =>
+  recordManualPayment: (paymentData: {
+    userId?: string;
+    customerId?: string;
+    shopId?: string;
+    planId: string;
+    billingInterval: string;
+    amount: number;
+    paymentMethod?: string;
+    method?: string;
+    transactionReference?: string;
+    notes?: string;
+  }) =>
+    adminFetch<{ success: boolean; payment: any; error?: string }>('/payments/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId: paymentData.userId || paymentData.customerId,
+        shopId: paymentData.shopId,
+        planId: paymentData.planId,
+        billingInterval: paymentData.billingInterval,
+        amount: paymentData.amount,
+        method: paymentData.method || paymentData.paymentMethod || 'cash',
+        transactionReference: paymentData.transactionReference,
+        notes: paymentData.notes,
+      }),
+    }),
+
+  // ── Licenses, Devices, Email Verifications, Shops ───────────────────────────
+  getLicenses: (params: { page?: number; limit?: number; search?: string; status?: string } = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    return adminFetch<{ licenses: any[]; pagination?: any }>(`/licenses?${qs.toString()}`);
+  },
+  revokeLicense: (licenseId: string, reason: string) =>
     adminFetch<{ success: boolean }>(`/licenses/${licenseId}/revoke`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
-  reinstateLicense: async (licenseId: string) =>
+  reinstateLicense: (licenseId: string) =>
     adminFetch<{ success: boolean }>(`/licenses/${licenseId}/reinstate`, { method: 'POST' }),
 
-  getDevices: async () => adminFetch<{ devices: any[] }>('/devices'),
-  deactivateDevice: async (deviceId: string, reason = 'Deactivated by administrator') =>
+  getDevices: (
+    params: { page?: number; limit?: number; search?: string; status?: string; platform?: string } = {}
+  ) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    return adminFetch<{ devices: any[]; pagination?: any }>(`/devices?${qs.toString()}`);
+  },
+  deactivateDevice: (deviceId: string, reason = 'Deactivated by admin') =>
     adminFetch<{ success: boolean }>(`/devices/${deviceId}/deactivate`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
 
-  // Coupons
-  getCoupons: async () => {
-    const res = await adminFetch<{ coupons: any[] }>('/coupons');
-    return {
-      coupons: (res.coupons || []).map((c) => ({ ...c, id: c._id || c.id })) as SaaSCoupon[],
-    };
+  getEmailVerifications: (status = '', page = 1, limit = 20) => {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (status) qs.set('status', status);
+    return adminFetch<{ users: any[]; pagination: any; challenges: any[] }>(
+      `/email-verifications?${qs.toString()}`
+    );
   },
 
-  createCoupon: async (couponData: Partial<SaaSCoupon>) =>
+  getShops: (arg: string | { page?: number; limit?: number; search?: string } = {}) => {
+    const params = typeof arg === 'string' ? { search: arg } : arg;
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    return adminFetch<{ shops: any[]; pagination?: any }>(`/shops?${qs.toString()}`);
+  },
+
+  // ── Coupons ─────────────────────────────────────────────────────────────────
+  getCoupons: async () => {
+    const res = await adminFetch<{ coupons: any[] }>('/coupons');
+    return { coupons: (res.coupons || []).map((c) => ({ ...c, id: c._id || c.id })) as SaaSCoupon[] };
+  },
+
+  createCoupon: (couponData: Partial<SaaSCoupon>) =>
     adminFetch<{ success: boolean; coupon: SaaSCoupon }>('/coupons', {
       method: 'POST',
       body: JSON.stringify(couponData),
@@ -469,60 +526,55 @@ export const adminApi = {
 
   updateCoupon: async (_id: string, _data: Partial<SaaSCoupon>) => ({ success: true }),
 
-  // Super Admin Users
+  // ── Super Admin Management ──────────────────────────────────────────────────
   getAdmins: async () => {
-    const res = await adminFetch<{ admins: any[] }>('/admins', {}, '/api/v1/super-admin');
+    const res = await adminFetch<{ admins: any[] }>('/auth/admins');
     return {
       admins: (res.admins || []).map((a) => ({
-        id: a._id || a.id,
+        id: a.id || a._id,
         name: a.name,
         email: a.email,
         role: a.role,
         permissions: a.permissions || [],
-        status: a.accountStatus === 'suspended' ? 'inactive' : 'active',
+        status: a.accountStatus === 'suspended' ? 'suspended' : 'active',
+        verificationStatus: a.verificationStatus,
         lastLoginAt: a.lastLoginAt,
         createdAt: a.createdAt,
-      })) as SaaSAdminUser[],
+      })) as Array<SaaSAdminUser & { verificationStatus?: string }>,
     };
   },
 
-  createAdmin: async (adminData: { name: string; email: string; password: string; role: string }) =>
-    adminFetch<{ success: boolean; admin: SaaSAdminUser }>(
-      '/admins',
-      { method: 'POST', body: JSON.stringify(adminData) },
-      '/api/v1/super-admin'
-    ),
+  inviteAdmin: (data: { name: string; email: string; role: string }) =>
+    adminFetch<{ success: boolean; admin: any; emailSent: boolean }>('/auth/invite', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
-  // Audit Logs
-  getAuditLogs: async (action = '', targetType = '') => {
-    const params = new URLSearchParams();
-    if (action) params.set('action', action);
-    if (targetType) params.set('targetType', targetType);
-    const res = await adminFetch<{ logs: any[] }>(`/audit-logs?${params.toString()}`);
+  updateAdminStatus: (adminId: string, data: { accountStatus?: 'active' | 'suspended'; role?: string; reason?: string }) =>
+    adminFetch<{ success: boolean; admin: any }>(`/auth/admins/${adminId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  // ── Audit Logs & Settings ───────────────────────────────────────────────────
+  getAuditLogs: async (action = '', targetType = '', page = 1, limit = 25) => {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (action) qs.set('action', action);
+    if (targetType) qs.set('targetType', targetType);
+    const res = await adminFetch<{ logs: any[]; pagination: any }>(`/audit-logs?${qs.toString()}`);
     return {
       logs: (res.logs || []).map((l) => ({
-        id: l._id || l.id,
-        adminId: l.actorId || '',
-        adminName: l.actorEmail,
-        adminEmail: l.actorEmail,
-        adminRole: l.actorRole,
-        action: l.action,
-        targetType: l.targetType,
-        targetId: l.targetId,
-        targetLabel: l.targetLabel,
-        details: l.details,
-        ipAddress: l.ipAddress,
+        ...l,
         timestamp: l.createdAt,
       })) as SaaSAuditLog[],
+      pagination: res.pagination,
     };
   },
 
-  // Settings & MongoDB Health
-  getSettings: async () => adminFetch<{ settings: SaaSSettings; database: any }>('/settings'),
-  updateSettings: async (settings: Partial<SaaSSettings>) =>
-    adminFetch<{ success: boolean; settings: SaaSSettings }>(
-      '/settings',
-      { method: 'PUT', body: JSON.stringify(settings) },
-      '/api/v1/super-admin'
-    ),
+  getSettings: () => adminFetch<{ settings: SaaSSettings; database?: any; cache?: any }>('/settings'),
+  updateSettings: (settings: Partial<SaaSSettings>) =>
+    adminFetch<{ success: boolean; settings: SaaSSettings }>('/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    }),
 };

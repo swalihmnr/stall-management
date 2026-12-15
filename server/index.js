@@ -76,6 +76,7 @@ app.use(cors({
     }
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'x-api-secret'],
 }));
 
 app.use(express.json({ limit: '10mb' }));
@@ -134,7 +135,14 @@ const settingsLimiter = rateLimit({
 // ── 1. Cloud Sync Endpoint ──────────────────────────────────────────────────
 app.post('/api/sync', syncLimiter, requireSecret, (req, res) => {
   try {
-    const { sales = [], expenses = [], stock = [], queue = [] } = req.body;
+    const { sales = [], expenses = [], stock = [], queue = [], shopName, shopLogo } = req.body;
+
+    if (typeof shopName === 'string' && shopName.trim()) {
+      cloudStore.settings.shopName = shopName.trim().slice(0, 80);
+    }
+    if (typeof shopLogo === 'string' && shopLogo.trim()) {
+      cloudStore.settings.shopLogo = shopLogo.trim().slice(0, 16);
+    }
 
     // Input validation: prevent record flooding
     const MAX_RECORDS = 10000;
@@ -457,6 +465,142 @@ async function executeBackup(type = 'manual', options = {}) {
     </div>
   `;
 
+  const textSummary = `Chicken Stall Business Backup (${todayDate})\n\nShop: ${shopName}\nTotal Sales: ${backupData.sales.length}\nTotal Expenses: ${backupData.expenses.length}\nStock Days: ${backupData.stock.length}\nSize: ${fileSizeStr}\n\nAttached is your backup JSON file.`;
+
+  const googleScriptUrl = (process.env.GOOGLE_SCRIPT_URL || '').trim();
+  const googleScriptSecret = (process.env.GOOGLE_SCRIPT_SECRET || '').trim();
+
+  if (googleScriptUrl && process.env.NODE_ENV !== 'test') {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const relayRes = await fetch(googleScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: googleScriptSecret,
+          to: recipient,
+          email: recipient,
+          recipient,
+          recipientEmail: recipient,
+          subject,
+          text: textSummary,
+          body: textSummary,
+          html: emailHtml,
+          htmlBody: emailHtml,
+          from: smtpFrom,
+          filename: backupFilename,
+          attachmentName: backupFilename,
+          attachmentContent: backupJsonString,
+          attachmentBase64: Buffer.from(backupJsonString, 'utf8').toString('base64'),
+          attachmentMimeType: 'application/json',
+          attachments: [
+            {
+              filename: backupFilename,
+              content: backupJsonString,
+              mimeType: 'application/json',
+            },
+          ],
+        }),
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+
+      const rawText = await relayRes.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {}
+
+      if (relayRes.ok && parsed?.ok !== false && parsed?.success !== false && !parsed?.error) {
+        const historyItem = {
+          id: `bk_${Date.now()}`,
+          timestamp: nowIso,
+          status: 'success',
+          type,
+          recipient,
+          fileSize: fileSizeStr,
+          recordCount: {
+            sales: backupData.sales.length,
+            expenses: backupData.expenses.length,
+            stock: backupData.stock.length,
+          },
+          message: `Backup emailed via Google Apps Script to ${recipient} (${fileSizeStr}).`,
+        };
+        cloudStore.backupHistory.push(historyItem);
+        if (!testOnly) {
+          cloudStore.settings.lastBackupTime = nowIso;
+          cloudStore.settings.lastBackupStatus = 'success';
+          cloudStore.settings.lastBackupMessage = historyItem.message;
+        }
+        saveStore();
+        return {
+          success: true,
+          emailSent: true,
+          message: historyItem.message,
+          file: backupFilename,
+          fileSize: fileSizeStr,
+        };
+      }
+      const detail = parsed?.error || parsed?.message || `HTTP ${relayRes.status}`;
+      console.warn('[Backup] Google Apps Script relay error:', detail);
+      if (!(smtpHost && smtpUser && smtpPass)) {
+        const failMsg = `Google Apps Script email delivery failed (${detail}). File saved locally on server.`;
+        const historyItem = {
+          id: `bk_${Date.now()}`,
+          timestamp: nowIso,
+          status: 'failed',
+          type,
+          recipient,
+          fileSize: fileSizeStr,
+          recordCount: {
+            sales: backupData.sales.length,
+            expenses: backupData.expenses.length,
+            stock: backupData.stock.length,
+          },
+          message: failMsg,
+        };
+        cloudStore.backupHistory.push(historyItem);
+        if (!testOnly) {
+          cloudStore.settings.lastBackupTime = nowIso;
+          cloudStore.settings.lastBackupStatus = 'failed';
+          cloudStore.settings.lastBackupMessage = failMsg;
+        }
+        saveStore();
+        return { success: false, emailSent: false, message: failMsg, file: backupFilename };
+      }
+    } catch (relayErr) {
+      console.error('[Backup] Google Apps Script request failed:', relayErr);
+      if (!(smtpHost && smtpUser && smtpPass)) {
+        const failMsg = `Google Apps Script connection failed: ${relayErr.message}. File saved locally on server.`;
+        const historyItem = {
+          id: `bk_${Date.now()}`,
+          timestamp: nowIso,
+          status: 'failed',
+          type,
+          recipient,
+          fileSize: fileSizeStr,
+          recordCount: {
+            sales: backupData.sales.length,
+            expenses: backupData.expenses.length,
+            stock: backupData.stock.length,
+          },
+          message: failMsg,
+        };
+        cloudStore.backupHistory.push(historyItem);
+        if (!testOnly) {
+          cloudStore.settings.lastBackupTime = nowIso;
+          cloudStore.settings.lastBackupStatus = 'failed';
+          cloudStore.settings.lastBackupMessage = failMsg;
+        }
+        saveStore();
+        return { success: false, emailSent: false, message: failMsg, file: backupFilename };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   if (smtpHost && smtpUser && smtpPass) {
     try {
       const transporter = nodemailer.createTransport({
@@ -475,7 +619,7 @@ async function executeBackup(type = 'manual', options = {}) {
           'X-Backup-Folder': cloudStore.settings.backupFolder || 'ChickenStallBackups',
         },
         html: emailHtml,
-        text: `Chicken Stall Business Backup (${todayDate})\n\nTotal Sales: ${backupData.sales.length}\nTotal Expenses: ${backupData.expenses.length}\nStock Days: ${backupData.stock.length}\nSize: ${fileSizeStr}\n\nAttached is your backup JSON file.`,
+        text: textSummary,
         attachments: [
           {
             filename: backupFilename,
@@ -507,7 +651,7 @@ async function executeBackup(type = 'manual', options = {}) {
         cloudStore.settings.lastBackupMessage = historyItem.message;
       }
       saveStore();
-      return { success: true, message: historyItem.message, file: backupFilename, fileSize: fileSizeStr };
+      return { success: true, emailSent: true, message: historyItem.message, file: backupFilename, fileSize: fileSizeStr };
     } catch (mailError) {
       console.error('[Backup] Email sending failed:', mailError);
       const historyItem = {
@@ -531,10 +675,10 @@ async function executeBackup(type = 'manual', options = {}) {
         cloudStore.settings.lastBackupMessage = historyItem.message;
       }
       saveStore();
-      return { success: false, message: historyItem.message, file: backupFilename };
+      return { success: false, emailSent: false, message: historyItem.message, file: backupFilename };
     }
   } else {
-    // Graceful fallback when SMTP credentials are not yet set in .env
+    // Graceful fallback when SMTP/Google Script credentials are not yet set in server/.env
     const historyItem = {
       id: `bk_${Date.now()}`,
       timestamp: nowIso,
@@ -556,14 +700,24 @@ async function executeBackup(type = 'manual', options = {}) {
       cloudStore.settings.lastBackupMessage = historyItem.message;
     }
     saveStore();
-    return { success: true, message: historyItem.message, file: backupFilename, fileSize: fileSizeStr };
+    return {
+      success: true,
+      emailSent: false,
+      message: historyItem.message,
+      file: backupFilename,
+      fileSize: fileSizeStr,
+    };
   }
 }
 
 // ── 5. Backup Trigger Routes ────────────────────────────────────────────────
 app.post('/api/backup/trigger', backupLimiter, requireSecret, async (req, res) => {
   try {
-    const result = await executeBackup('manual');
+    const customEmail = typeof req.body?.email === 'string' && req.body.email.trim() ? req.body.email.trim() : null;
+    if (customEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customEmail)) {
+      return res.status(400).json({ success: false, message: 'Invalid recipient email format' });
+    }
+    const result = await executeBackup('manual', { customRecipient: customEmail });
     res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

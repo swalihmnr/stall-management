@@ -1,12 +1,23 @@
 import { PlanModel, IPlan } from '../models/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
+import { CacheKeys, cacheService } from './cacheService.js';
 
 export async function listActivePlans(): Promise<IPlan[]> {
-  return PlanModel.find({ isActive: true, isArchived: false }).sort({ displayOrder: 1 });
+  return cacheService.getOrSet(
+    CacheKeys.plansList('active'),
+    300,
+    () => PlanModel.find({ isActive: true, isArchived: false }).sort({ displayOrder: 1 }).lean(),
+    ['plans']
+  );
 }
 
 export async function listAllPlansAdmin(): Promise<IPlan[]> {
-  return PlanModel.find({ isArchived: false }).sort({ displayOrder: 1 });
+  return cacheService.getOrSet(
+    CacheKeys.plansList('all'),
+    300,
+    () => PlanModel.find({ isArchived: false }).sort({ displayOrder: 1 }).lean(),
+    ['plans']
+  );
 }
 
 export async function createPlan(data: {
@@ -25,7 +36,7 @@ export async function createPlan(data: {
   if (existing) {
     throw new HttpError(409, `Plan slug '${slug}' already exists`, 'PLAN_SLUG_EXISTS');
   }
-  return PlanModel.create({
+  const created = await PlanModel.create({
     ...data,
     slug,
     pricing: {
@@ -34,6 +45,8 @@ export async function createPlan(data: {
       currency: data.pricing.currency || 'INR',
     },
   });
+  await cacheService.invalidatePlanCache(created._id.toString());
+  return created;
 }
 
 export async function updatePlan(
@@ -70,6 +83,7 @@ export async function updatePlan(
   if (updates.isActive !== undefined) plan.isActive = updates.isActive;
 
   await plan.save();
+  await cacheService.invalidatePlanCache(plan._id.toString());
   return plan;
 }
 
@@ -84,6 +98,7 @@ export async function archivePlan(planId: string): Promise<IPlan> {
   plan.isArchived = true;
   plan.isActive = false;
   await plan.save();
+  await cacheService.invalidatePlanCache(plan._id.toString());
   return plan;
 }
 

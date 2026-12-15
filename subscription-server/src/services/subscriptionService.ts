@@ -9,6 +9,21 @@ import {
 } from '../models/index.js';
 import { issueShopLicense } from './licenseService.js';
 import { HttpError } from '../middleware/errorHandler.js';
+import { cacheService } from './cacheService.js';
+
+function assertOptimisticTimestamp(doc: ISubscription, expectedUpdatedAt?: string): void {
+  if (!expectedUpdatedAt) return;
+  const expectedMs = new Date(expectedUpdatedAt).getTime();
+  if (!Number.isFinite(expectedMs)) return;
+  const actualMs = doc.updatedAt?.getTime?.() || 0;
+  if (actualMs !== expectedMs) {
+    throw new HttpError(
+      409,
+      'Subscription was modified concurrently by another process or admin. Refresh and retry.',
+      'CONCURRENT_MODIFICATION'
+    );
+  }
+}
 
 /**
  * Dynamically transitions active/trialing/past_due subscriptions based on current time.
@@ -60,6 +75,7 @@ export async function evaluateSubscriptionLifecycle(sub: ISubscription): Promise
         preserveRevoked: true,
       });
     }
+    await cacheService.invalidateSubscriptionCache(sub._id.toString(), sub.userId.toString());
   }
 
   return sub;
@@ -135,6 +151,8 @@ export async function activateSubscriptionPlan(params: {
     preserveRevoked: false,
   });
 
+  await cacheService.invalidateSubscriptionCache(sub._id.toString(), sub.userId.toString());
+
   return { subscription: sub, license, entitlement };
 }
 
@@ -142,10 +160,12 @@ export async function extendSubscriptionExpiry(
   subscriptionId: string,
   additionalDays: number,
   actor: string,
-  reason: string
+  reason: string,
+  expectedUpdatedAt?: string
 ) {
   const sub = await SubscriptionModel.findById(subscriptionId);
   if (!sub) throw new HttpError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+  assertOptimisticTimestamp(sub, expectedUpdatedAt);
 
   const settings = await PlatformSettingModel.findOne({ singletonKey: 'default' });
   const graceDays = settings?.defaultGraceDays ?? 7;
@@ -179,6 +199,8 @@ export async function extendSubscriptionExpiry(
       })
     : null;
 
+  await cacheService.invalidateSubscriptionCache(sub._id.toString(), sub.userId.toString());
+
   return { subscription: sub, license: issued?.license || null };
 }
 
@@ -186,10 +208,12 @@ export async function setSubscriptionSuspension(
   subscriptionId: string,
   suspend: boolean,
   actor: string,
-  reason: string
+  reason: string,
+  expectedUpdatedAt?: string
 ) {
   const sub = await SubscriptionModel.findById(subscriptionId);
   if (!sub) throw new HttpError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+  assertOptimisticTimestamp(sub, expectedUpdatedAt);
 
   const prev = sub.status;
   const target: SubscriptionStatus = suspend ? 'suspended' : 'active';
@@ -214,16 +238,19 @@ export async function setSubscriptionSuspension(
       preserveRevoked: true,
     });
   }
+  await cacheService.invalidateSubscriptionCache(sub._id.toString(), sub.userId.toString());
   return sub;
 }
 
 export async function cancelShopSubscription(
   subscriptionId: string,
   actor: string,
-  reason: string
+  reason: string,
+  expectedUpdatedAt?: string
 ) {
   const sub = await SubscriptionModel.findById(subscriptionId);
   if (!sub) throw new HttpError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+  assertOptimisticTimestamp(sub, expectedUpdatedAt);
 
   const prev = sub.status;
   sub.status = 'cancelled';
@@ -250,6 +277,7 @@ export async function cancelShopSubscription(
       preserveRevoked: true,
     });
   }
+  await cacheService.invalidateSubscriptionCache(sub._id.toString(), sub.userId.toString());
   return sub;
 }
 

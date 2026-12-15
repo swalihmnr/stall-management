@@ -12,6 +12,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { SaaSPayment, SaaSCustomer, SaaSPlan } from '../../../shared/src/types';
+import { PaginationBar } from '../components/PaginationBar';
 
 interface Props {
   plans: SaaSPlan[];
@@ -29,6 +30,9 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState<10 | 25 | 50 | 100>(25);
+  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, totalPages: 1 });
 
   // Manual payment modal state
   const [showManualModal, setShowManualModal] = useState(false);
@@ -54,8 +58,9 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
   const loadPayments = async () => {
     setLoading(true);
     try {
-      const res = await adminApi.getPayments(statusFilter, search);
+      const res = await adminApi.getPayments(statusFilter, search, page, limit);
       setPayments(res.payments || []);
+      if (res.pagination) setPagination(res.pagination);
     } catch (err) {
       console.error('Failed to load payments:', err);
     } finally {
@@ -80,7 +85,7 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
       loadPayments();
     }, 250);
     return () => clearTimeout(t);
-  }, [statusFilter, search]);
+  }, [statusFilter, search, page, limit]);
 
   useEffect(() => {
     fetchPendingPayments();
@@ -246,7 +251,10 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Search by customer, receipt number, or reference..."
                 className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-emerald-500 transition"
               />
@@ -262,7 +270,10 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
               ].map((item) => (
                 <button
                   key={item.label}
-                  onClick={() => setStatusFilter(item.value)}
+                  onClick={() => {
+                    setStatusFilter(item.value);
+                    setPage(1);
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border ${
                     statusFilter === item.value
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -347,6 +358,18 @@ export function PaymentsModule({ plans, customers, onRefresh }: Props) {
                 </table>
               </div>
             )}
+
+            <PaginationBar
+              page={pagination.page}
+              limit={limit}
+              total={pagination.total}
+              totalPages={pagination.totalPages}
+              onPageChange={setPage}
+              onLimitChange={(next) => {
+                setLimit(next);
+                setPage(1);
+              }}
+            />
           </div>
         </>
       )}

@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  StatusBar,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ThemeProvider, useTheme } from './src/theme';
 import { runMigrations } from './src/database/migrations';
@@ -23,6 +32,7 @@ type Tab = 'dashboard' | 'sales' | 'expenses' | 'stock' | 'reports' | 'settings'
 
 function AppInner() {
   const { colors, isDark, toggleTheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [isDbReady, setIsDbReady] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(syncService.getState());
@@ -270,14 +280,21 @@ function AppInner() {
         </View>
       </View>
 
-      {/* Active Screen View */}
-      <View style={styles.mainContent}>{renderActiveScreen()}</View>
+      {/* Active Screen View (iOS keyboard avoidance + Android resize) */}
+      <KeyboardAvoidingView
+        style={styles.mainContent}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {renderActiveScreen()}
+      </KeyboardAvoidingView>
 
-      {/* Bottom Tab Bar */}
+      {/* Bottom Tab Bar (respects iPhone Home Indicator bottom inset) */}
       <View
         style={[
           styles.tabBar,
           {
+            height: 58 + Math.max(6, insets.bottom),
+            paddingBottom: Math.max(6, insets.bottom),
             backgroundColor: colors.navBg,
             borderTopColor: colors.navBorder,
           },

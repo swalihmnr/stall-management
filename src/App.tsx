@@ -77,7 +77,9 @@ function App() {
   // iOS install prompt: show once per session if not already installed and not dismissed
   useEffect(() => {
     const ua = navigator.userAgent;
-    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isIOS =
+      /iPhone|iPad|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const isInStandaloneMode =
       ('standalone' in window.navigator && (window.navigator as any).standalone === true) ||
       window.matchMedia('(display-mode: standalone)').matches;
@@ -144,7 +146,7 @@ function App() {
       />
 
       {/* 2. Header with Stall Logo, Name, Theme Toggle & Status */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 shadow-sm transition-colors">
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 safe-pt shadow-sm transition-colors">
         <div className="max-w-md mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="text-2xl p-1 bg-orange-100 dark:bg-orange-500/20 rounded-xl border border-orange-300 dark:border-orange-500/30 flex items-center justify-center">
@@ -292,7 +294,7 @@ function App() {
       )}
 
       {/* Main Content */}
-      <main className="max-w-md mx-auto w-full px-4 pt-4 pb-24 flex-1">
+      <main className="max-w-md mx-auto w-full px-4 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] flex-1">
         {renderPage()}
       </main>
 

@@ -111,8 +111,11 @@ const SubscriptionSchema = new Schema<ISubscription>(
     latestPaymentId: { type: Schema.Types.ObjectId, ref: 'Payment', default: null },
     history: { type: [SubscriptionHistorySchema], default: [] },
   },
-  { timestamps: true, collection: 'subscriptions' }
+  { timestamps: true, collection: 'subscriptions', optimisticConcurrency: true }
 );
+
+SubscriptionSchema.index({ status: 1, currentPeriodEnd: 1 });
+SubscriptionSchema.index({ createdAt: -1, _id: -1 });
 
 export const SubscriptionModel =
   mongoose.models.Subscription || mongoose.model<ISubscription>('Subscription', SubscriptionSchema);

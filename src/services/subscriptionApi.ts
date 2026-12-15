@@ -9,9 +9,21 @@ export const LS_ACTIVE_SHOP_KEY = 'chicken_stall_active_shop_id';
 export const LS_DEVICE_ID_KEY = 'chicken_stall_web_device_id';
 export const LS_DEVICE_CRED_KEY = 'chicken_stall_web_device_cred';
 
+export const DEFAULT_PRODUCTION_SUBSCRIPTION_URL =
+  'https://chicken-stall-license-server.onrender.com';
+
 export function getSubscriptionBaseUrl(): string {
   const configured = (import.meta as any).env?.VITE_SUBSCRIPTION_API_URL || '';
-  return String(configured).trim().replace(/\/$/, '');
+  if (String(configured).trim()) {
+    return String(configured).trim().replace(/\/$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') {
+      return DEFAULT_PRODUCTION_SUBSCRIPTION_URL;
+    }
+  }
+  return '';
 }
 
 export function getOrCreateWebDeviceId(): string {

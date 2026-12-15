@@ -27,6 +27,8 @@ dist-ssr
 .env
 .env.*
 !.env.example
+.dev-keys/
+subscription-server/.dev-keys/
 
 # Expo
 .expo/

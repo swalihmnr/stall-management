@@ -15,6 +15,7 @@ process.env.RAZORPAY_WEBHOOK_SECRET = 'rzp_webhook_secret_654321';
 
 import { connectDatabase, disconnectDatabase } from '../config/database.js';
 import { seedInitialData } from '../config/seed.js';
+import { env } from '../config/env.js';
 import { verifyCanonicalSignature, getSigningKeys } from '../config/crypto.js';
 import { createApp } from '../app.js';
 import {
@@ -29,7 +30,7 @@ let server: http.Server;
 let baseUrl = '';
 
 async function startEphemeralMongod(): Promise<string> {
-  if (process.env.MONGODB_URI) {
+  if (process.env.USE_EXTERNAL_MONGODB_URI === 'true' && process.env.MONGODB_URI) {
     return process.env.MONGODB_URI;
   }
 
@@ -286,8 +287,8 @@ test('3. IDOR protection across users, manual payment approval/rejection, asymme
 
   // Admin logs in
   const adminLogin = await api('POST', '/api/v1/auth/login', {
-    email: 'admin@chickenstall.com',
-    password: 'Admin@ChickenStall2026!',
+    email: env.bootstrapSuperAdminEmail,
+    password: env.bootstrapSuperAdminPassword,
   });
   assert.equal(adminLogin.status, 200);
   const adminToken = adminLogin.body.tokens.accessToken;

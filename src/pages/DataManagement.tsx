@@ -17,6 +17,17 @@ interface Props {
 
 const LOGO_OPTIONS = ['🐓', '🐔', '🍗', '🥩', '🏪', '🏬', '🔪', '🍳'];
 
+function backupFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const apiSecret = ((import.meta as any).env?.VITE_API_SECRET || '').trim();
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> || {}),
+  };
+  if (apiSecret) {
+    headers['x-api-secret'] = apiSecret;
+  }
+  return fetch(url, { ...options, headers });
+}
+
 export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   const {
     sales, expenses, stock,
@@ -62,7 +73,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   useEffect(() => {
     async function loadServerBackupSettings() {
       try {
-        const res = await fetch('/api/backup/email-settings');
+        const res = await backupFetch('/api/backup/email-settings');
         if (res.ok) {
           const data = await res.json();
           setAutoBackupEnabled(Boolean(data.enabled));
@@ -76,6 +87,12 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
           setLastBackupStatus(data.lastBackupStatus || "idle");
           setLastBackupMessage(data.lastBackupMessage || "");
           setNextScheduledTime(data.nextScheduledTime || null);
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          setAutoBackupFeedback({
+            type: 'error',
+            msg: errData.error || `Backup server returned HTTP ${res.status}`,
+          });
         }
       } catch (err) {
         console.warn('Could not reach backend email backup settings:', err);
@@ -84,7 +101,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
 
     async function loadBackupHistory() {
       try {
-        const res = await fetch('/api/backup/history');
+        const res = await backupFetch('/api/backup/history');
         if (res.ok) {
           const data = await res.json();
           setBackupHistory(data.history || []);
@@ -107,7 +124,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
 
     setIsSavingAutoSettings(true);
     try {
-      const res = await fetch('/api/backup/email-settings', {
+      const res = await backupFetch('/api/backup/email-settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -145,7 +162,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
 
     setIsSendingTest(true);
     try {
-      const res = await fetch('/api/backup/test', {
+      const res = await backupFetch('/api/backup/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: backupEmail.trim() }),
@@ -153,9 +170,16 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || data.error || 'Failed to send test email');
 
-      setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
+      if (!data.success || data.emailSent === false) {
+        setAutoBackupFeedback({
+          type: 'error',
+          msg: data.message || 'Backup file generated, but email delivery failed or is not configured.',
+        });
+      } else {
+        setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
+      }
       // Refresh history
-      const histRes = await fetch('/api/backup/history');
+      const histRes = await backupFetch('/api/backup/history');
       if (histRes.ok) {
         const histData = await histRes.json();
         setBackupHistory(histData.history || []);
@@ -169,11 +193,17 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   };
 
   const handleSendBackupNow = async () => {
+    if (backupEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(backupEmail.trim())) {
+      setAutoBackupFeedback({ type: 'error', msg: 'Please enter a valid recipient email address.' });
+      setTimeout(() => setAutoBackupFeedback(null), 4000);
+      return;
+    }
+
     setIsSendingNow(true);
     try {
-      // 1. Offline-first: synchronize latest local records to server first so cloud store is 100% complete
+      // 1. Offline-first: synchronize latest local records & shop profile to server first
       try {
-        await fetch('/api/sync', {
+        await backupFetch('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -181,6 +211,8 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
             expenses,
             stock,
             queue: [],
+            shopName,
+            shopLogo,
           }),
         });
       } catch (syncErr) {
@@ -188,19 +220,31 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
       }
 
       // 2. Trigger server backup execution and email dispatch
-      const res = await fetch('/api/backup/trigger', {
+      const res = await backupFetch('/api/backup/trigger', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(backupEmail.trim() ? { email: backupEmail.trim() } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || data.error || 'Backup execution failed');
 
-      setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
       setLastBackupTime(new Date().toISOString());
       setLastBackupStatus(data.success ? 'success' : 'failed');
+      setLastBackupMessage(data.message || '');
+
+      if (!data.success || data.emailSent === false) {
+        setAutoBackupFeedback({
+          type: 'error',
+          msg: data.message || 'Backup archive generated on server, but email could not be delivered.',
+        });
+      } else {
+        setAutoBackupFeedback({ type: 'success', msg: `✓ ${data.message}` });
+      }
 
       // Refresh history
-      const histRes = await fetch('/api/backup/history');
+      const histRes = await backupFetch('/api/backup/history');
       if (histRes.ok) {
         const histData = await histRes.json();
         setBackupHistory(histData.history || []);
