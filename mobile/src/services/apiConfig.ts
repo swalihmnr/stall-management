@@ -165,7 +165,14 @@ export async function testSubscriptionConnection(customUrl?: string): Promise<Co
 }
 
 export async function testApiConnection(customUrl?: string): Promise<ConnectionTestResult> {
-  const targetUrl = (customUrl || (await getResolvedApiUrl())).replace(/\/$/, '');
+  const targetUrl = (customUrl || (await getResolvedApiUrl())).trim().replace(/\/$/, '');
+  if (!/^https?:\/\/.+/i.test(targetUrl)) {
+    return {
+      ok: false,
+      message: 'Private cloud sync server URL is not configured.',
+      url: targetUrl,
+    };
+  }
   const startTime = Date.now();
 
   const controller = new AbortController();

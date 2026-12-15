@@ -230,8 +230,8 @@ function AppInner() {
             />
           </TouchableOpacity>
 
-          {/* Cloud Sync Pending Badge */}
-          {syncState.pendingCount > 0 && (
+          {/* Cloud Sync Pending Badge (only shown when Private Cloud Sync is enabled) */}
+          {syncState.cloudSyncEnabled && syncState.pendingCount > 0 && (
             <TouchableOpacity
               style={[styles.pendingBadge, { backgroundColor: colors.warning }]}
               onPress={() => syncService.syncNow()}

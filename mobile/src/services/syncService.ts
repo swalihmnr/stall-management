@@ -6,7 +6,7 @@ import {
   clearSyncedFlags,
   getPendingCount,
 } from '../database/syncQueueRepo';
-import { getAppSettings } from '../database/settingsRepo';
+import { getAppSettings, getSetting } from '../database/settingsRepo';
 import { getResolvedApiUrl, getResolvedApiSecret } from './apiConfig';
 import { getAllSales } from '../database/saleRepo';
 import { getAllExpenses } from '../database/expenseRepo';
@@ -15,6 +15,7 @@ import { getAllStock } from '../database/stockRepo';
 export interface SyncState {
   isOnline: boolean;
   isSyncing: boolean;
+  cloudSyncEnabled: boolean;
   pendingCount: number;
   lastSyncTime: string | null;
   lastError: string | null;
@@ -26,12 +27,30 @@ class MobileSyncService {
   private listeners: Set<SyncListener> = new Set();
   private isSyncing = false;
   private isOnline = true;
+  private cloudSyncEnabled = false;
   private pendingCount = 0;
   private lastSyncTime: string | null = null;
   private lastError: string | null = null;
 
   constructor() {
     this.initNetworkListener();
+  }
+
+  private async isCloudSyncActive(): Promise<boolean> {
+    try {
+      const enabled = (await getSetting('cloudSyncEnabled', 'false')) === 'true';
+      if (!enabled) {
+        this.cloudSyncEnabled = false;
+        return false;
+      }
+      const apiUrl = await getResolvedApiUrl();
+      const valid = Boolean(apiUrl && /^https?:\/\/.+/i.test(apiUrl.trim()));
+      this.cloudSyncEnabled = valid;
+      return valid;
+    } catch {
+      this.cloudSyncEnabled = false;
+      return false;
+    }
   }
 
   private initNetworkListener() {
@@ -41,8 +60,13 @@ class MobileSyncService {
       this.isOnline = online;
 
       if (wasOffline && online) {
-        // Automatically trigger sync when back online
-        this.syncNow().catch(() => {});
+        this.isCloudSyncActive()
+          .then((active) => {
+            if (active) {
+              this.syncNow().catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
       this.notify();
     });
@@ -58,6 +82,7 @@ class MobileSyncService {
     return {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
+      cloudSyncEnabled: this.cloudSyncEnabled,
       pendingCount: this.pendingCount,
       lastSyncTime: this.lastSyncTime,
       lastError: this.lastError,
@@ -77,6 +102,7 @@ class MobileSyncService {
 
   public async refreshPendingCount(): Promise<number> {
     try {
+      await this.isCloudSyncActive();
       this.pendingCount = await getPendingCount();
       this.notify();
       return this.pendingCount;
@@ -86,6 +112,12 @@ class MobileSyncService {
   }
 
   public async syncNow(): Promise<{ success: boolean; syncedCount: number; error?: string }> {
+    const active = await this.isCloudSyncActive();
+    if (!active) {
+      this.notify();
+      return { success: false, syncedCount: 0, error: 'Cloud synchronization is disabled.' };
+    }
+
     if (this.isSyncing) {
       return { success: false, syncedCount: 0, error: 'Sync already in progress' };
     }
@@ -112,7 +144,7 @@ class MobileSyncService {
 
       const settings = await getAppSettings();
       const apiUrl = await getResolvedApiUrl();
-      if (!apiUrl) {
+      if (!apiUrl || !/^https?:\/\/.+/i.test(apiUrl.trim())) {
         this.isSyncing = false;
         this.notify();
         return { success: false, syncedCount: 0, error: 'Backup server URL not configured' };

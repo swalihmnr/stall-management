@@ -28,6 +28,26 @@ function backupFetch(url: string, options: RequestInit = {}): Promise<Response> 
   return fetch(url, { ...options, headers });
 }
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw || !raw.trim()) {
+    throw new Error(
+      `Backup server returned an empty response (HTTP ${res.status}). Make sure your private backup server is running.`
+    );
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('<!') || trimmed.startsWith('<html')) {
+    throw new Error(
+      'Private backup server endpoint (/api/backup) is not available on this host. Disable Private Self-Hosted Server Backup to use local JSON export.'
+    );
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    throw new Error(`Invalid response from backup server (HTTP ${res.status}).`);
+  }
+}
+
 export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   const {
     sales, expenses, stock,
@@ -69,13 +89,27 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [autoBackupFeedback, setAutoBackupFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
-  // Load server email backup settings on mount
+  // Legacy single-shop Cloud/Email backup server (disabled by default on multi-customer PWA/Vercel)
+  const [serverBackupEnabled, setServerBackupEnabled] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem('chicken_stall_enable_server_backup') === 'true' ||
+        (import.meta as any).env?.VITE_ENABLE_SERVER_BACKUP === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  // Load server email backup settings on mount ONLY when private server backup is opted-in
   useEffect(() => {
+    if (!serverBackupEnabled) return;
+
     async function loadServerBackupSettings() {
       try {
         const res = await backupFetch('/api/backup/email-settings');
+        const data = await parseJsonSafe(res);
         if (res.ok) {
-          const data = await res.json();
           setAutoBackupEnabled(Boolean(data.enabled));
           setBackupEmail(data.recipientEmail || "");
           setBackupFreq(data.frequency || "daily");
@@ -88,14 +122,17 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
           setLastBackupMessage(data.lastBackupMessage || "");
           setNextScheduledTime(data.nextScheduledTime || null);
         } else {
-          const errData = await res.json().catch(() => ({}));
           setAutoBackupFeedback({
             type: 'error',
-            msg: errData.error || `Backup server returned HTTP ${res.status}`,
+            msg: data?.error || `Backup server returned HTTP ${res.status}`,
           });
         }
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Could not reach backend email backup settings:', err);
+        setAutoBackupFeedback({
+          type: 'error',
+          msg: err?.message || 'Backup server is offline or unreachable.',
+        });
       }
     }
 
@@ -103,7 +140,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
       try {
         const res = await backupFetch('/api/backup/history');
         if (res.ok) {
-          const data = await res.json();
+          const data = await parseJsonSafe(res).catch(() => ({}));
           setBackupHistory(data.history || []);
         }
       } catch (err) {
@@ -113,7 +150,15 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
 
     loadServerBackupSettings();
     loadBackupHistory();
-  }, []);
+  }, [serverBackupEnabled]);
+
+  const handleToggleServerBackup = (next: boolean) => {
+    setServerBackupEnabled(next);
+    try {
+      localStorage.setItem('chicken_stall_enable_server_backup', next ? 'true' : 'false');
+    } catch {}
+    if (!next) setAutoBackupFeedback(null);
+  };
 
   const handleSaveAutoBackupSettings = async () => {
     if (backupEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(backupEmail.trim())) {
@@ -138,7 +183,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
         }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Failed to save settings');
 
       setAutoBackupFeedback({ type: 'success', msg: 'Automatic email backup configuration saved & scheduled!' });
@@ -167,7 +212,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: backupEmail.trim() }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.message || data.error || 'Failed to send test email');
 
       if (!data.success || data.emailSent === false) {
@@ -181,7 +226,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
       // Refresh history
       const histRes = await backupFetch('/api/backup/history');
       if (histRes.ok) {
-        const histData = await histRes.json();
+        const histData = await parseJsonSafe(histRes).catch(() => ({}));
         setBackupHistory(histData.history || []);
       }
     } catch (err: any) {
@@ -227,7 +272,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
           ...(backupEmail.trim() ? { email: backupEmail.trim() } : {}),
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.message || data.error || 'Backup execution failed');
 
       setLastBackupTime(new Date().toISOString());
@@ -246,7 +291,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
       // Refresh history
       const histRes = await backupFetch('/api/backup/history');
       if (histRes.ok) {
-        const histData = await histRes.json();
+        const histData = await parseJsonSafe(histRes).catch(() => ({}));
         setBackupHistory(histData.history || []);
       }
     } catch (err: any) {
@@ -561,7 +606,33 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
         </div>
       )}
 
-      {/* 4. Automatic Scheduled Email Backup */}
+      {/* 4. Optional Self-Hosted Server Backup Toggle (disabled by default on customer builds) */}
+      <div className="card space-y-2 border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Private Self-Hosted Server Backup (Optional)
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {serverBackupEnabled
+                ? 'Enabled — connects to your own local backup server (/api/backup)'
+                : 'Disabled — all shop records remain strictly local on this browser'}
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={serverBackupEnabled}
+              onChange={(e) => handleToggleServerBackup(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="w-10 h-5 bg-slate-200 rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-blue-600"></div>
+          </label>
+        </div>
+      </div>
+
+      {/* 4b. Automatic Scheduled Email Backup (only when private server mode enabled) */}
+      {serverBackupEnabled && (
       <div className="card space-y-4 border-blue-200 dark:border-blue-900/40">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -845,6 +916,7 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
           </div>
         </div>
       </div>
+      )}
 
       {/* 5. Danger Zone — Clear All Data */}
       <div className="card space-y-3.5 border-red-200 dark:border-red-900/40 bg-red-50/30 dark:bg-red-950/10">

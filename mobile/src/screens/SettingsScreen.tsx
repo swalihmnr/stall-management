@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme, ThemeMode } from '../theme';
-import { getAppSettings, saveAppSettings } from '../database/settingsRepo';
+import { getAppSettings, getSetting, saveAppSettings, setSetting } from '../database/settingsRepo';
 import { exportDatabaseBackup } from '../services/backupService';
 import { syncService, SyncState } from '../services/syncService';
 import { getAllSales, importSalesBatch } from '../database/saleRepo';
@@ -53,6 +53,22 @@ function getFriendlyError(err: any, _url: string): string {
   return msg;
 }
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw || !raw.trim()) {
+    throw new Error(`Backup server returned an empty response (HTTP ${res.status}).`);
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('<!') || trimmed.startsWith('<html')) {
+    throw new Error('Server returned HTML instead of JSON. Check your backup server URL.');
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    throw new Error(`Invalid JSON response from server (HTTP ${res.status}).`);
+  }
+}
+
 export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string) => void } = {}) {
   const { colors, isDark, themeMode, setThemeMode } = useTheme();
   const [shopName, setShopName] = useState('');
@@ -73,8 +89,11 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   const [pendingFileName, setPendingFileName] = useState('');
   const [showRestoreModal, setShowRestoreModal] = useState(false);
 
-  // Advanced developer connection toggle
+  // Advanced developer connection & opt-in private server sync toggle
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
   const [showAdvancedConnection, setShowAdvancedConnection] = useState(false);
+
+  const isValidHttpUrl = (val: string) => /^https?:\/\/.+/i.test(val.trim());
 
   // Danger zone reset confirmation state
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -137,7 +156,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   const loadBackupHistoryFromServer = useCallback(async (customUrl?: string, customSecret?: string) => {
     try {
       const url = (customUrl ?? apiUrl).trim();
-      if (!url) return;
+      if (!url || !isValidHttpUrl(url)) return;
       const sec = customSecret !== undefined ? customSecret : apiSecret;
       const endpoint = `${url.replace(/\/$/, '')}/api/backup/history`;
       const headers: Record<string, string> = {};
@@ -145,7 +164,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
       const res = await fetch(endpoint, { headers });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafe(res).catch(() => ({}));
         setBackupHistory(data.history || []);
       }
     } catch {
@@ -156,7 +175,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   const loadServerAutoBackupSettings = useCallback(async (customUrl?: string, customSecret?: string) => {
     try {
       const url = (customUrl ?? apiUrl).trim();
-      if (!url) return;
+      if (!url || !isValidHttpUrl(url)) return;
       const sec = customSecret !== undefined ? customSecret : apiSecret;
       const endpoint = `${url.replace(/\/$/, '')}/api/backup/email-settings`;
       const headers: Record<string, string> = {};
@@ -164,7 +183,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
       const res = await fetch(endpoint, { headers });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafe(res).catch(() => null);
+        if (!data) return;
         setAutoBackupEnabled(Boolean(data.enabled));
         setBackupEmail(data.recipientEmail || '');
         setBackupFreq(data.frequency || 'daily');
@@ -200,6 +220,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
       setSubscriptionApiUrl(resolvedSubUrl);
       const resolvedSecret = await getResolvedApiSecret();
       setApiSecret(resolvedSecret);
+      const syncFlag = (await getSetting('cloudSyncEnabled', 'false')) === 'true';
+      setCloudSyncEnabled(syncFlag);
       setStats({
         salesCount: sales.length,
         expensesCount: expenses.length,
@@ -208,8 +230,10 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
       const targetApiUrl = resolvedUrl;
       const targetApiSecret = resolvedSecret;
-      loadServerAutoBackupSettings(targetApiUrl, targetApiSecret);
-      loadBackupHistoryFromServer(targetApiUrl, targetApiSecret);
+      if (syncFlag && isValidHttpUrl(targetApiUrl)) {
+        loadServerAutoBackupSettings(targetApiUrl, targetApiSecret);
+        loadBackupHistoryFromServer(targetApiUrl, targetApiSecret);
+      }
     } catch (err) {
       console.error('Failed to load settings:', err);
     }
@@ -237,6 +261,16 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
     }
   };
 
+  const handleTogglePrivateCloudSync = async (next: boolean) => {
+    setCloudSyncEnabled(next);
+    await setSetting('cloudSyncEnabled', next ? 'true' : 'false');
+    await syncService.refreshPendingCount();
+    if (next && isValidHttpUrl(apiUrl)) {
+      loadServerAutoBackupSettings(apiUrl, apiSecret);
+      loadBackupHistoryFromServer(apiUrl, apiSecret);
+    }
+  };
+
   const handleSaveCloudSettings = async () => {
     try {
       await saveAppSettings({
@@ -244,7 +278,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
         subscriptionApiUrl: subscriptionApiUrl.trim(),
         apiSecret: apiSecret.trim(),
       });
-      setFeedback('✓ Cloud server connection settings saved!');
+      await syncService.refreshPendingCount();
+      setFeedback('✓ Server connection settings saved!');
       setTimeout(() => setFeedback(null), 3000);
       await loadSettingsAndStats();
     } catch (err: any) {
@@ -293,6 +328,14 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   };
 
   const handleSaveAutoBackupSettings = async () => {
+    if (!isValidHttpUrl(apiUrl)) {
+      showDialog(
+        'Self-Hosted Server Required',
+        'Automatic Email Backup requires a Private Cloud Server URL (http:// or https://). Use "Export Backup File (JSON)" above for offline local backups.',
+        'warning'
+      );
+      return;
+    }
     if (backupEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(backupEmail.trim())) {
       showDialog('Invalid Email', 'Please provide a valid recipient email address.', 'warning');
       return;
@@ -300,7 +343,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
 
     setIsSavingAuto(true);
     try {
-      const endpoint = `${apiUrl.replace(/\/$/, '')}/api/backup/email-settings`;
+      const endpoint = `${apiUrl.trim().replace(/\/$/, '')}/api/backup/email-settings`;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (apiSecret) headers['x-api-secret'] = apiSecret;
 
@@ -319,7 +362,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
         }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Failed to save settings');
 
       if (data.settings?.nextScheduledTime) {
@@ -335,6 +378,14 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
   };
 
   const handleSendBackupNow = async () => {
+    if (!isValidHttpUrl(apiUrl)) {
+      showDialog(
+        'Local-Only Mode Active',
+        'No private backup server URL is configured.\n\nUse "Export Backup File (JSON)" above to save or share a full backup file directly from your phone.',
+        'info'
+      );
+      return;
+    }
     setIsSendingNow(true);
     try {
       // 1. Offline-first: flush pending SQLite sync queue first
@@ -345,7 +396,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
       }
 
       // 2. Trigger server backup
-      const endpoint = `${apiUrl.replace(/\/$/, '')}/api/backup/trigger`;
+      const endpoint = `${apiUrl.trim().replace(/\/$/, '')}/api/backup/trigger`;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (apiSecret) headers['x-api-secret'] = apiSecret;
 
@@ -353,7 +404,7 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
         method: 'POST',
         headers,
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.message || data.error || 'Backup trigger failed');
 
       showDialog('Backup Dispatched', data.message || 'Backup generated and sent successfully.', 'success');
@@ -785,7 +836,39 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
         </View>
       </View>
 
-      {/* 5. Cloud Synchronization */}
+      {/* 5. Optional Self-Hosted Cloud Sync Toggle (Disabled by default on customer builds) */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <View style={[styles.cardHeader, { justifyContent: 'space-between' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            <MaterialCommunityIcons name="lan-connect" size={20} color={colors.textMuted} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                Private Self-Hosted Sync (Optional)
+              </Text>
+              <Text style={[styles.cardSubtitle, { color: colors.textMuted, marginBottom: 0 }]}>
+                {cloudSyncEnabled
+                  ? 'Enabled for private LAN/shop server sync'
+                  : 'Disabled — all shop records remain strictly local on this device'}
+              </Text>
+            </View>
+          </View>
+          <Switch
+            value={cloudSyncEnabled}
+            onValueChange={handleTogglePrivateCloudSync}
+            trackColor={{ false: colors.border, true: colors.primary }}
+            thumbColor="#ffffff"
+          />
+        </View>
+      </View>
+
+      {cloudSyncEnabled && (
+        <>
+      {/* 5b. Cloud Synchronization */}
       <View
         style={[
           styles.card,
@@ -1339,6 +1422,8 @@ export function SettingsScreen({ onNavigateTab }: { onNavigateTab?: (tab: string
           </View>
         )}
       </View>
+        </>
+      )}
 
       {/* 7. Danger Zone — Clear All Data (Reset) */}
       <View
