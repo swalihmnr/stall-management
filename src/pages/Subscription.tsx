@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   CreditCard,
-  Shield,
   CheckCircle2,
   ShieldCheck,
   User,
@@ -37,11 +36,10 @@ import {
 } from '../services/subscriptionApi';
 
 interface Props {
-  onOpenAdmin: () => void;
   onSignedOut?: () => void;
 }
 
-export function Subscription({ onOpenAdmin, onSignedOut }: Props) {
+export function Subscription({ onSignedOut }: Props) {
   const [plans, setPlans] = useState<ApiPlan[]>([]);
   const [entitlement, setEntitlement] = useState<SignedEntitlement | null>(null);
   const [publicKeyPem, setPublicKeyPem] = useState<string>(getStoredPublicKey());
@@ -547,14 +545,6 @@ export function Subscription({ onOpenAdmin, onSignedOut }: Props) {
             Centralized Licensing • Local Offline Data Preserved
           </p>
         </div>
-
-        <button
-          onClick={onOpenAdmin}
-          className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition"
-        >
-          <Shield size={13} className="text-orange-500" />
-          <span>Admin</span>
-        </button>
       </div>
 
       {/* Account Status */}

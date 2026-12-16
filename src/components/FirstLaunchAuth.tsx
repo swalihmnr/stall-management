@@ -16,10 +16,9 @@ export const LS_FIRST_AUTH_DONE_KEY = 'chicken_stall_first_auth_done';
 interface Props {
   theme: 'dark' | 'light';
   onComplete: (shopNameFromAccount?: string) => void;
-  onOpenAdmin?: () => void;
 }
 
-export function FirstLaunchAuth({ theme, onComplete, onOpenAdmin }: Props) {
+export function FirstLaunchAuth({ theme, onComplete }: Props) {
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [name, setName] = useState('');
   const [shopName, setShopName] = useState('');
@@ -373,18 +372,6 @@ export function FirstLaunchAuth({ theme, onComplete, onOpenAdmin }: Props) {
             </div>
           )}
         </div>
-
-        {onOpenAdmin && (
-          <div className="text-center">
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="text-[11px] text-slate-400 hover:text-orange-500 transition"
-            >
-              SaaS Administrator Portal →
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

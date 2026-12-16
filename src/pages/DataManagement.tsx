@@ -3,7 +3,7 @@ import type { useStore } from "../hooks/useStore";
 import type { Tab } from "../../shared/src/types";
 import {
   Settings, Download, Upload, Trash2, AlertTriangle, Save, Check,
-  CreditCard, Shield, ExternalLink, Mail, Send, Loader2, Clock, FolderOpen
+  CreditCard, Mail, Send, Loader2, Clock, FolderOpen
 } from "lucide-react";
 import { subscriptionApi } from "../services/subscriptionApi";
 import {
@@ -16,12 +16,11 @@ type StoreType = ReturnType<typeof useStore>;
 interface Props {
   store: StoreType;
   onNavigate?: (tab: Tab) => void;
-  onOpenAdmin?: () => void;
 }
 
 const LOGO_OPTIONS = ['🐓', '🐔', '🍗', '🥩', '🏪', '🏬', '🔪', '🍳'];
 
-export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
+export function DataManagement({ store, onNavigate }: Props) {
   const {
     sales, expenses, stock,
     shopName, shopLogo,
@@ -227,18 +226,6 @@ export function DataManagement({ store, onNavigate, onOpenAdmin }: Props) {
             >
               <CreditCard size={14} />
               <span>View Subscription</span>
-            </button>
-          )}
-
-          {onOpenAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold rounded-xl shadow-sm active:scale-95 transition"
-            >
-              <Shield size={14} className="text-amber-400" />
-              <span>Admin Portal</span>
-              <ExternalLink size={12} className="opacity-70" />
             </button>
           )}
         </div>

@@ -15,7 +15,7 @@ import { FirstLaunchAuth } from "./components/FirstLaunchAuth";
 import { LS_ACCESS_TOKEN_KEY } from "./services/subscriptionApi";
 import { maybeRunWebAutoEmailBackup } from "./utils/autoEmailBackup";
 import type { Tab } from "./types";
-import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home, Shield } from "lucide-react";
+import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -153,8 +153,8 @@ function App() {
       case "expenses": return <Expenses store={store} />;
       case "stock": return <Stock store={store} />;
       case "reports": return <Reports store={store} />;
-      case "data": return <DataManagement store={store} onNavigate={setActiveTab} onOpenAdmin={() => setIsAdminMode(true)} />;
-      case "subscription": return <Subscription onOpenAdmin={() => setIsAdminMode(true)} onSignedOut={() => setIsAuthenticated(false)} />;
+      case "data": return <DataManagement store={store} onNavigate={setActiveTab} />;
+      case "subscription": return <Subscription onSignedOut={() => setIsAuthenticated(false)} />;
       default: return <Dashboard store={store} onNavigate={setActiveTab} onOpenBriefing={() => setOpenBriefingManual(true)} />;
     }
   };
@@ -184,7 +184,6 @@ function App() {
           }
           setIsAuthenticated(true);
         }}
-        onOpenAdmin={() => setIsAdminMode(true)}
       />
     );
   }
@@ -218,16 +217,6 @@ function App() {
 
           {/* Right Controls: Theme Toggle & Connectivity Status */}
           <div className="flex items-center gap-2">
-            {/* SaaS Admin Portal Button */}
-            <button
-              onClick={() => setIsAdminMode(true)}
-              aria-label="Open SaaS Admin Dashboard"
-              className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center active:scale-90 transition-transform shadow-sm hover:border-orange-500/50"
-              title="Open SaaS Admin Dashboard"
-            >
-              <Shield size={15} className="text-orange-500" />
-            </button>
-
             {/* Dark / Light Mode Toggle Button */}
             <button
               onClick={toggleTheme}
