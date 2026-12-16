@@ -38,9 +38,10 @@ import {
 
 interface Props {
   onOpenAdmin: () => void;
+  onSignedOut?: () => void;
 }
 
-export function Subscription({ onOpenAdmin }: Props) {
+export function Subscription({ onOpenAdmin, onSignedOut }: Props) {
   const [plans, setPlans] = useState<ApiPlan[]>([]);
   const [entitlement, setEntitlement] = useState<SignedEntitlement | null>(null);
   const [publicKeyPem, setPublicKeyPem] = useState<string>(getStoredPublicKey());
@@ -85,7 +86,6 @@ export function Subscription({ onOpenAdmin }: Props) {
   // Email OTP state
   const [otpInput, setOtpInput] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
 
   // Create Shop modal
   const [showShopModal, setShowShopModal] = useState(false);
@@ -299,6 +299,7 @@ export function Subscription({ onOpenAdmin }: Props) {
         setShops([]);
         setDevices([]);
         setPayments([]);
+        onSignedOut?.();
       },
     });
   };
@@ -308,14 +309,11 @@ export function Subscription({ onOpenAdmin }: Props) {
     setOtpLoading(true);
     try {
       const res = await subscriptionApi.requestOtp();
-      setDevOtpHint(res.devOtp || null);
       setDialog({
         visible: true,
         type: 'info',
         title: 'Verification Code Sent',
-        message: res.devOtp
-          ? `${res.message}\n\nDevelopment OTP: ${res.devOtp}`
-          : res.message,
+        message: res.message,
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -339,7 +337,6 @@ export function Subscription({ onOpenAdmin }: Props) {
     try {
       await subscriptionApi.confirmOtp(otpInput.trim());
       setOtpInput('');
-      setDevOtpHint(null);
       await loadSubscriptionData();
       setDialog({
         visible: true,
@@ -613,11 +610,6 @@ export function Subscription({ onOpenAdmin }: Props) {
               {otpLoading ? 'Sending...' : 'Send OTP'}
             </button>
           </div>
-          {devOtpHint && (
-            <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
-              Dev OTP: <strong>{devOtpHint}</strong>
-            </p>
-          )}
           <div className="flex gap-2">
             <input
               type="text"

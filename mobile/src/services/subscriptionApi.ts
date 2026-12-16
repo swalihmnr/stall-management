@@ -220,5 +220,25 @@ export const mobileSubscriptionApi = {
 
   getPaymentHistory: (shopId?: string) =>
     mobileV1Fetch<{ payments: any[] }>(`/payments/history${shopId ? `?shopId=${shopId}` : ''}`),
+
+  sendEmailBackup: (body: {
+    recipientEmail?: string;
+    folder?: string;
+    isAuto?: boolean;
+    payload: {
+      sales: any[];
+      expenses: any[];
+      stock: any[];
+      settings?: Record<string, unknown>;
+      lastUpdated?: number;
+    };
+  }) =>
+    mobileV1Fetch<{ success: boolean; emailSent: boolean; recipient?: string; message: string }>(
+      '/users/email-backup',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
 };
 

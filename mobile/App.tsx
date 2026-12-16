@@ -8,6 +8,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  AppState,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -19,6 +20,9 @@ import { getStockByDate, upsertStock } from './src/database/stockRepo';
 import { getTodaySales } from './src/database/saleRepo';
 import { computeBirdEstimates } from '../shared/src/calculations';
 import { DailySalesBriefingModal } from './src/components/DailySalesBriefingModal';
+import { FirstLaunchAuthScreen } from './src/components/FirstLaunchAuthScreen';
+import { getSecureItem, SECURE_KEY_ACCESS_TOKEN } from './src/services/subscriptionApi';
+import { maybeRunMobileAutoEmailBackup } from './src/services/autoEmailBackup';
 
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { SalesScreen } from './src/screens/SalesScreen';
@@ -35,6 +39,7 @@ function AppInner() {
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [isDbReady, setIsDbReady] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(syncService.getState());
   const [shopName, setShopName] = useState('Chicken Stall');
   const [shopLogo, setShopLogo] = useState('🐓');
@@ -92,9 +97,14 @@ function AppInner() {
     async function init() {
       try {
         await runMigrations();
+        const existingToken = await getSecureItem(SECURE_KEY_ACCESS_TOKEN);
+        const hasSession = Boolean(existingToken);
+        setIsAuthenticated(hasSession);
         setIsDbReady(true);
         await syncService.refreshPendingCount();
-        await loadStallMetaAndCheckBriefing();
+        if (hasSession) {
+          await loadStallMetaAndCheckBriefing();
+        }
       } catch (err) {
         console.error('Failed to initialize mobile SQLite database:', err);
       }
@@ -104,6 +114,23 @@ function AppInner() {
     const unsub = syncService.subscribe((s) => setSyncState(s));
     return () => unsub();
   }, [loadStallMetaAndCheckBriefing]);
+
+  useEffect(() => {
+    if (!isDbReady || !isAuthenticated) return;
+    maybeRunMobileAutoEmailBackup(true).catch(() => {});
+    const interval = setInterval(() => {
+      maybeRunMobileAutoEmailBackup(true).catch(() => {});
+    }, 60000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        maybeRunMobileAutoEmailBackup(true).catch(() => {});
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      sub.remove();
+    };
+  }, [isDbReady, isAuthenticated]);
 
   const handleConfirmRateFromBriefing = async (rate: number, goToSales: boolean) => {
     try {
@@ -152,6 +179,17 @@ function AppInner() {
     );
   }
 
+  if (!isAuthenticated) {
+    return (
+      <FirstLaunchAuthScreen
+        onComplete={async () => {
+          setIsAuthenticated(true);
+          await loadStallMetaAndCheckBriefing();
+        }}
+      />
+    );
+  }
+
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'dashboard':
@@ -172,7 +210,12 @@ function AppInner() {
       case 'settings':
         return <SettingsScreen onNavigateTab={(tab) => setActiveTab(tab as Tab)} />;
       case 'subscription':
-        return <SubscriptionScreen onNavigateTab={(tab) => setActiveTab(tab as Tab)} />;
+        return (
+          <SubscriptionScreen
+            onNavigateTab={(tab) => setActiveTab(tab as Tab)}
+            onSignedOut={() => setIsAuthenticated(false)}
+          />
+        );
     }
   };
 
@@ -229,23 +272,6 @@ function AppInner() {
               color={isDark ? '#fbbf24' : '#475569'}
             />
           </TouchableOpacity>
-
-          {/* Cloud Sync Pending Badge (only shown when Private Cloud Sync is enabled) */}
-          {syncState.cloudSyncEnabled && syncState.pendingCount > 0 && (
-            <TouchableOpacity
-              style={[styles.pendingBadge, { backgroundColor: colors.warning }]}
-              onPress={() => syncService.syncNow()}
-              activeOpacity={0.8}
-            >
-              <MaterialCommunityIcons
-                name="sync"
-                size={12}
-                color="#ffffff"
-                style={syncState.isSyncing ? styles.spin : undefined}
-              />
-              <Text style={styles.pendingBadgeText}>{syncState.pendingCount}</Text>
-            </TouchableOpacity>
-          )}
 
           {/* Online / Offline Status Pill */}
           <View

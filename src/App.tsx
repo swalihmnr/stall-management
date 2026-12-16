@@ -11,6 +11,9 @@ import { Reports } from "./pages/Reports";
 import { DataManagement } from "./pages/DataManagement";
 import { Subscription } from "./pages/Subscription";
 import { AdminApp } from "./admin/AdminApp";
+import { FirstLaunchAuth } from "./components/FirstLaunchAuth";
+import { LS_ACCESS_TOKEN_KEY } from "./services/subscriptionApi";
+import { maybeRunWebAutoEmailBackup } from "./utils/autoEmailBackup";
 import type { Tab } from "./types";
 import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home, Shield } from "lucide-react";
 
@@ -55,6 +58,15 @@ function App() {
   const store = useStore();
   const { theme, toggleTheme } = useTheme();
 
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return Boolean(localStorage.getItem(LS_ACCESS_TOKEN_KEY));
+    } catch {
+      return false;
+    }
+  });
+
   // Persist current tab to localStorage so refresh keeps user on the same page
   const setActiveTab = (tab: Tab) => {
     setActiveTabState(tab);
@@ -91,6 +103,33 @@ function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!store.isInitialized || !isAuthenticated || !store.isOnline) return;
+    const check = () => {
+      maybeRunWebAutoEmailBackup({
+        isAuthenticated,
+        isOnline: store.isOnline,
+        sales: store.sales,
+        expenses: store.expenses,
+        stock: store.stock,
+        shopName: store.shopName,
+        shopLogo: store.shopLogo,
+      }).catch(() => {});
+    };
+    check();
+    const timer = setInterval(check, 60000);
+    return () => clearInterval(timer);
+  }, [
+    store.isInitialized,
+    isAuthenticated,
+    store.isOnline,
+    store.sales,
+    store.expenses,
+    store.stock,
+    store.shopName,
+    store.shopLogo,
+  ]);
+
   const dismissIOSBanner = () => {
     setShowIOSInstall(false);
     setShowIOSInstructions(false);
@@ -115,7 +154,7 @@ function App() {
       case "stock": return <Stock store={store} />;
       case "reports": return <Reports store={store} />;
       case "data": return <DataManagement store={store} onNavigate={setActiveTab} onOpenAdmin={() => setIsAdminMode(true)} />;
-      case "subscription": return <Subscription onOpenAdmin={() => setIsAdminMode(true)} />;
+      case "subscription": return <Subscription onOpenAdmin={() => setIsAdminMode(true)} onSignedOut={() => setIsAuthenticated(false)} />;
       default: return <Dashboard store={store} onNavigate={setActiveTab} onOpenBriefing={() => setOpenBriefingManual(true)} />;
     }
   };
@@ -132,6 +171,21 @@ function App() {
           }}
         />
       </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <FirstLaunchAuth
+        theme={theme}
+        onComplete={async (shopNameFromAccount) => {
+          if (shopNameFromAccount && (!store.shopName || store.shopName === 'Chicken Stall')) {
+            await store.updateShopProfile(shopNameFromAccount, store.shopLogo || '🐓');
+          }
+          setIsAuthenticated(true);
+        }}
+        onOpenAdmin={() => setIsAdminMode(true)}
+      />
     );
   }
 

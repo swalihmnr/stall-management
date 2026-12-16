@@ -243,5 +243,36 @@ export const EmailTemplates = {
       ),
     };
   },
+
+  localDataBackupEmail(params: {
+    customerName: string;
+    shopName: string;
+    folder?: string;
+    salesCount: number;
+    expensesCount: number;
+    stockCount: number;
+    fileName: string;
+    exportedAtIso: string;
+  }): RenderedEmailTemplate {
+    const folderTag = (params.folder || 'ChickenStallBackups').replace(/[\[\]]/g, '').trim() || 'ChickenStallBackups';
+    return {
+      subject: `[${folderTag}] ${params.shopName} — Local Backup (${params.exportedAtIso.slice(0, 10)})`,
+      text: `Hello ${params.customerName}, attached is your local JSON backup for ${params.shopName} (${params.salesCount} sales, ${params.expensesCount} expenses, ${params.stockCount} stock entries) generated at ${params.exportedAtIso}. Restore anytime via Settings -> Restore from Backup JSON.`,
+      html: wrapLayout(
+        `Shop Backup — ${params.shopName}`,
+        'Local Data Backup',
+        `<p style="margin-top:0;">Hello <strong>${escapeHtml(params.customerName)}</strong>,</p>
+         <p>Here is the requested JSON backup snapshot for <strong>${escapeHtml(params.shopName)}</strong>. Your shop sales, expenses, and stock records are <strong>not</strong> stored in our database—this archive was emailed directly from your device.</p>
+         <ul style="padding-left:18px;margin:16px 0;">
+           <li><strong>Backup File:</strong> <code>${escapeHtml(params.fileName)}</code></li>
+           <li><strong>Sales Records:</strong> ${params.salesCount}</li>
+           <li><strong>Expense Records:</strong> ${params.expensesCount}</li>
+           <li><strong>Stock Days:</strong> ${params.stockCount}</li>
+           <li><strong>Exported At (UTC):</strong> ${escapeHtml(params.exportedAtIso)}</li>
+         </ul>
+         <p style="margin-bottom:0;font-size:12px;color:#64748b;">To restore this backup later, download the attached JSON file and import it under <strong>Settings &rarr; Restore from Backup JSON</strong>.</p>`
+      ),
+    };
+  },
 };
 

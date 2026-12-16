@@ -13,8 +13,17 @@ const ADMIN_OTP_EXPIRY_MINUTES = 10;
 const RESEND_COOLDOWN_SECONDS = 60;
 const MAX_ATTEMPTS = 5;
 
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  contentType?: string;
+}
+
 export interface EmailSendOptions {
   otp?: string;
+  folder?: string;
+  saveToDrive?: boolean;
+  attachments?: EmailAttachment[];
 }
 
 async function sendViaGoogleAppsScript(
@@ -45,6 +54,17 @@ async function sendViaGoogleAppsScript(
         html: template.html,
         htmlBody: template.html,
         from: env.smtpFrom,
+        ...(options?.folder ? { folder: options.folder, gmailLabel: options.folder } : {}),
+        ...(options?.saveToDrive !== undefined ? { saveToDrive: options.saveToDrive } : {}),
+        ...(options?.attachments && options.attachments.length > 0
+          ? {
+              attachments: options.attachments.map((att) => ({
+                filename: att.filename,
+                content: att.content,
+                contentType: att.contentType || 'application/json',
+              })),
+            }
+          : {}),
       }),
       redirect: 'follow',
       signal: controller.signal,
@@ -101,6 +121,23 @@ export async function sendTemplatedEmail(
       subject: template.subject,
       text: template.text,
       html: template.html,
+      ...(options?.folder
+        ? {
+            headers: {
+              'X-Folder': options.folder,
+              'X-Backup-Folder': options.folder,
+            },
+          }
+        : {}),
+      ...(options?.attachments && options.attachments.length > 0
+        ? {
+            attachments: options.attachments.map((att) => ({
+              filename: att.filename,
+              content: att.content,
+              contentType: att.contentType || 'application/json',
+            })),
+          }
+        : {}),
     });
     return { sent: true };
   } catch (err) {
@@ -200,15 +237,12 @@ export async function createOtpChallenge(params: {
       : EmailTemplates.customerEmailVerification({ otp, expiryMinutes });
 
   const delivery = await sendTemplatedEmail(normalizedEmail, template, { otp });
-  if (!delivery.sent && !env.isTest && !env.isProduction) {
-    console.log(`[EmailOTP:${params.purpose}] Dev OTP generated for ${normalizedEmail}`);
-  }
 
   return {
     expiresAt: expiresAt.toISOString(),
     resendAfter: resendCooldownUntil.toISOString(),
     emailSent: delivery.sent,
-    ...(!env.isProduction && { devOtp: otp }),
+    ...(env.isTest && { devOtp: otp }),
   };
 }
 
@@ -298,7 +332,7 @@ export async function requestEmailOtp(
     success: true,
     message: result.emailSent
       ? `Verification code sent to ${email}.`
-      : `Verification code generated for ${email}. Configure SMTP in subscription-server/.env for live email delivery.`,
+      : `Verification email could not be delivered to ${email} right now. Please try again shortly.`,
     expiresAt: result.expiresAt,
     resendAfter: result.resendAfter,
     emailSent: result.emailSent,

@@ -15,7 +15,6 @@ export function AdminLogin({ onLoginSuccess, onExitAdmin }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   useEffect(() => {
@@ -28,14 +27,10 @@ export function AdminLogin({ onLoginSuccess, onExitAdmin }: Props) {
     if (e) e.preventDefault();
     setError(null);
     setInfoMsg(null);
-    setDevOtpHint(null);
     setLoading(true);
     try {
       const res = await adminApi.requestVerificationOtp(email.trim());
       setInfoMsg(res.message);
-      if (res.devOtp) {
-        setDevOtpHint(res.devOtp);
-      }
       if (res.resendAfter) {
         const diff = Math.max(0, Math.ceil((new Date(res.resendAfter).getTime() - Date.now()) / 1000));
         setCooldownSeconds(diff);
@@ -87,11 +82,6 @@ export function AdminLogin({ onLoginSuccess, onExitAdmin }: Props) {
         {infoMsg && (
           <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 text-emerald-300 text-xs space-y-1">
             <p>{infoMsg}</p>
-            {devOtpHint && (
-              <p className="font-mono text-[11px] bg-slate-950/80 px-2 py-1 rounded border border-emerald-500/20 inline-block">
-                Local Dev OTP: <strong>{devOtpHint}</strong>
-              </p>
-            )}
           </div>
         )}
 

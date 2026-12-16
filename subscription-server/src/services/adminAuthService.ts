@@ -91,7 +91,7 @@ export async function requestAdminVerificationOtp(input: {
       ...genericResponse,
       expiresAt: challenge.expiresAt,
       resendAfter: challenge.resendAfter,
-      ...(!env.isProduction && challenge.devOtp ? { devOtp: challenge.devOtp } : {}),
+      ...(env.isTest && challenge.devOtp ? { devOtp: challenge.devOtp } : {}),
     };
   } catch (err) {
     if (err instanceof HttpError && err.code === 'OTP_COOLDOWN') {

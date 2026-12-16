@@ -22,7 +22,7 @@ import {
   buildCanonicalEntitlementString,
   SignedLicenseEntitlement,
 } from '../services/licenseService.js';
-import { SubscriptionModel } from '../models/index.js';
+import { AuditLogModel, SubscriptionModel } from '../models/index.js';
 
 let mongodProc: ChildProcess | null = null;
 let tmpDbDir: string | null = null;
@@ -540,4 +540,59 @@ test('4. Razorpay checkout signature verification, webhook raw HMAC & idempotenc
     Authorization: `Bearer ${token}`,
   });
   assert.equal(forbiddenSuper.status, 403);
+});
+
+test('5. Transient email backup validates recipients, handles unconfigured transport cleanly, and stores zero shop business data in MongoDB', async () => {
+  const reg = await api('POST', '/api/v1/auth/register', {
+    name: 'Backup Owner',
+    email: `backup_${Date.now()}@test.com`,
+    password: 'StrongPassword#2026',
+    shopName: 'Backup Chicken Shop',
+  });
+  assert.equal(reg.status, 201);
+  const token = reg.body.tokens.accessToken;
+
+  // Unauthenticated request rejected
+  const unauth = await api('POST', '/api/v1/users/email-backup', {
+    payload: { sales: [], expenses: [], stock: [] },
+  });
+  assert.equal(unauth.status, 401);
+
+  // Unverified user cannot relay backup to a different third-party email
+  const differentEmail = await api(
+    'POST',
+    '/api/v1/users/email-backup',
+    {
+      recipientEmail: 'someoneelse@example.com',
+      payload: { sales: [{ id: 's1', totalAmount: 250 }], expenses: [], stock: [] },
+    },
+    { Authorization: `Bearer ${token}` }
+  );
+  assert.equal(differentEmail.status, 403);
+  assert.equal(differentEmail.body.code, 'EMAIL_NOT_VERIFIED');
+
+  // Sending to own account email proceeds cleanly; in test mode without SMTP/relay returns 503 cleanly
+  const ownEmailRes = await api(
+    'POST',
+    '/api/v1/users/email-backup',
+    {
+      payload: {
+        sales: [{ id: 's1', weight: 1.5, totalAmount: 300 }],
+        expenses: [{ id: 'e1', amount: 100 }],
+        stock: [{ id: 'st1', openingStock: 50 }],
+        settings: { shopName: 'Backup Chicken Shop' },
+      },
+    },
+    { Authorization: `Bearer ${token}` }
+  );
+  assert.ok([200, 503].includes(ownEmailRes.status));
+  if (ownEmailRes.status === 503) {
+    assert.equal(ownEmailRes.body.emailSent, false);
+  }
+
+  // Verify audit log only captures metadata counts and NEVER stores raw sales/expenses/stock records
+  const auditEntry = await AuditLogModel.findOne({ action: 'LOCAL_BACKUP_EMAILED' }).sort({ createdAt: -1 });
+  assert.ok(auditEntry);
+  assert.equal(auditEntry.details?.salesCount, 1);
+  assert.equal((auditEntry.details as any)?.sales, undefined);
 });

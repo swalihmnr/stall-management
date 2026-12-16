@@ -36,6 +36,7 @@ import {
 
 interface Props {
   onNavigateTab: (tab: string) => void;
+  onSignedOut?: () => void;
 }
 
 const DEFAULT_FALLBACK_PLANS: MobilePlan[] = [
@@ -81,7 +82,7 @@ const DEFAULT_FALLBACK_PLANS: MobilePlan[] = [
   },
 ];
 
-export function SubscriptionScreen({ onNavigateTab }: Props) {
+export function SubscriptionScreen({ onNavigateTab, onSignedOut }: Props) {
   const { colors, isDark } = useTheme();
 
   const [plans, setPlans] = useState<MobilePlan[]>([]);
@@ -120,7 +121,6 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
   // OTP state
   const [otpInput, setOtpInput] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
 
   // Add Shop modal
   const [showShopModal, setShowShopModal] = useState(false);
@@ -362,6 +362,7 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
         setShops([]);
         setDevices([]);
         setPayments([]);
+        onSignedOut?.();
       },
     });
   };
@@ -371,12 +372,11 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
     setOtpLoading(true);
     try {
       const res = await mobileSubscriptionApi.requestOtp();
-      setDevOtpHint(res.devOtp || null);
       setDialog({
         visible: true,
         type: 'info',
         title: 'Verification Code Sent',
-        message: res.devOtp ? `${res.message}\n\nDev OTP: ${res.devOtp}` : res.message,
+        message: res.message,
         confirmLabel: 'OK',
         onConfirm: closeDialog,
       });
@@ -400,7 +400,6 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
     try {
       await mobileSubscriptionApi.confirmOtp(otpInput.trim());
       setOtpInput('');
-      setDevOtpHint(null);
       await loadData();
       setDialog({
         visible: true,
@@ -657,7 +656,6 @@ export function SubscriptionScreen({ onNavigateTab }: Props) {
               <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>{otpLoading ? 'Sending...' : 'Send OTP'}</Text>
             </TouchableOpacity>
           </View>
-          {devOtpHint && <Text style={{ color: colors.text, fontSize: 11, marginBottom: 6 }}>Dev OTP: {devOtpHint}</Text>}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TextInput
               style={[styles.authInput, { flex: 1, marginBottom: 0, backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}

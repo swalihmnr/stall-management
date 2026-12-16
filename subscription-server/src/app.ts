@@ -44,6 +44,7 @@ export function createApp() {
   // Raw body required strictly on webhook endpoint for exact HMAC verification
   app.use('/api/v1/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 
+  app.use('/api/v1/users/email-backup', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '2mb' }));
 
   app.get(['/health', '/api/v1/health'], (_req, res) => {
