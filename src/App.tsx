@@ -12,10 +12,16 @@ import { DataManagement } from "./pages/DataManagement";
 import { Subscription } from "./pages/Subscription";
 import { AdminApp } from "./admin/AdminApp";
 import { FirstLaunchAuth } from "./components/FirstLaunchAuth";
-import { LS_ACCESS_TOKEN_KEY } from "./services/subscriptionApi";
+import {
+  LS_ACCESS_TOKEN_KEY,
+  LS_ACCOUNT_BLOCKED_KEY,
+  notifySessionBlocked,
+  subscribeSessionBlocked,
+  syncCustomerSessionAndLicense,
+} from "./services/subscriptionApi";
 import { maybeRunWebAutoEmailBackup } from "./utils/autoEmailBackup";
 import type { Tab } from "./types";
-import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home } from "lucide-react";
+import { Sun, Moon, Wifi, WifiOff, Download, Smartphone, X, Share2, Plus, Home, ShieldAlert } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -66,6 +72,15 @@ function App() {
       return false;
     }
   });
+  const [blockedReason, setBlockedReason] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return localStorage.getItem(LS_ACCOUNT_BLOCKED_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [licenseAlert, setLicenseAlert] = useState<string | null>(null);
 
   // Persist current tab to localStorage so refresh keeps user on the same page
   const setActiveTab = (tab: Tab) => {
@@ -102,6 +117,43 @@ function App() {
       return () => clearTimeout(t);
     }
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeSessionBlocked((reason) => {
+      if (reason) {
+        setBlockedReason(reason);
+        setIsAuthenticated(false);
+      } else {
+        setBlockedReason(null);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || !store.isOnline) return;
+    const runSync = async () => {
+      const res = await syncCustomerSessionAndLicense();
+      const st = res.entitlement?.status;
+      if (st === 'suspended' || st === 'revoked') {
+        setLicenseAlert(
+          st === 'revoked'
+            ? 'Your shop license was revoked by administration. Paid features are locked.'
+            : 'Your shop subscription is currently suspended by administration.'
+        );
+      } else {
+        setLicenseAlert(null);
+      }
+    };
+    runSync().catch(() => {});
+    const onFocus = () => runSync().catch(() => {});
+    window.addEventListener('focus', onFocus);
+    const interval = setInterval(() => runSync().catch(() => {}), 45000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      clearInterval(interval);
+    };
+  }, [isAuthenticated, store.isOnline, activeTab]);
 
   useEffect(() => {
     if (!store.isInitialized || !isAuthenticated || !store.isOnline) return;
@@ -178,7 +230,10 @@ function App() {
     return (
       <FirstLaunchAuth
         theme={theme}
+        blockedMessage={blockedReason}
         onComplete={async (shopNameFromAccount) => {
+          notifySessionBlocked(null);
+          setBlockedReason(null);
           if (shopNameFromAccount && (!store.shopName || store.shopName === 'Chicken Stall')) {
             await store.updateShopProfile(shopNameFromAccount, store.shopLogo || '🐓');
           }
@@ -250,6 +305,22 @@ function App() {
           </div>
         </div>
       </header>
+
+      {/* Admin License Suspension / Revocation Banner */}
+      {licenseAlert && (
+        <div className="bg-red-600 text-white px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert size={15} className="shrink-0" />
+            <span>{licenseAlert}</span>
+          </div>
+          <button
+            onClick={() => setActiveTab('subscription')}
+            className="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0"
+          >
+            View
+          </button>
+        </div>
+      )}
 
       {/* Android/Desktop PWA Install Banner */}
       {showInstallBanner && (

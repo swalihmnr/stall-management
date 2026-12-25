@@ -8,6 +8,32 @@ export const LS_CUSTOMER_INFO_KEY = 'chicken_stall_customer_info';
 export const LS_ACTIVE_SHOP_KEY = 'chicken_stall_active_shop_id';
 export const LS_DEVICE_ID_KEY = 'chicken_stall_web_device_id';
 export const LS_DEVICE_CRED_KEY = 'chicken_stall_web_device_cred';
+export const LS_ACCOUNT_BLOCKED_KEY = 'chicken_stall_account_blocked_reason';
+
+type BlockedListener = (reason: string | null) => void;
+const blockedListeners = new Set<BlockedListener>();
+
+export function subscribeSessionBlocked(listener: BlockedListener): () => void {
+  blockedListeners.add(listener);
+  return () => blockedListeners.delete(listener);
+}
+
+export function notifySessionBlocked(reason: string | null): void {
+  try {
+    if (reason) {
+      localStorage.setItem(LS_ACCOUNT_BLOCKED_KEY, reason);
+      localStorage.removeItem(LS_ACCESS_TOKEN_KEY);
+      localStorage.removeItem(LS_REFRESH_TOKEN_KEY);
+    } else {
+      localStorage.removeItem(LS_ACCOUNT_BLOCKED_KEY);
+    }
+  } catch {}
+  blockedListeners.forEach((fn) => {
+    try {
+      fn(reason);
+    } catch {}
+  });
+}
 
 export const DEFAULT_PRODUCTION_SUBSCRIPTION_URL =
   'https://chicken-stall-license-server.onrender.com';
@@ -95,6 +121,17 @@ export async function v1Fetch<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const code = data?.code;
+    if (code === 'ACCOUNT_SUSPENDED' || code === 'ACCOUNT_NOT_FOUND') {
+      notifySessionBlocked(
+        data?.error || 'Your account has been suspended or deactivated by administration.'
+      );
+    } else if (requireAuth && res.status === 401) {
+      // Refresh already failed and session was cleared -> force re-auth
+      localStorage.removeItem(LS_ACCESS_TOKEN_KEY);
+      localStorage.removeItem(LS_REFRESH_TOKEN_KEY);
+      notifySessionBlocked('Your session expired or was revoked. Please sign in again.');
+    }
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
   return data as T;
@@ -158,9 +195,17 @@ export const subscriptionApi = {
       body: JSON.stringify(payload),
     }),
 
-  getShopEntitlement: (shopId: string) =>
-    v1Fetch<{ license: any; entitlement: SignedEntitlement; publicKeyPem: string }>(
-      `/licenses/shop/${shopId}/entitlement`
+  getShopEntitlement: (shopId: string, deviceIdentifier?: string) =>
+    v1Fetch<{
+      license: any;
+      entitlement: SignedEntitlement;
+      publicKeyPem: string;
+      deviceStatus?: string;
+      deviceDeactivated?: boolean;
+    }>(
+      `/licenses/shop/${shopId}/entitlement${
+        deviceIdentifier ? `?deviceIdentifier=${encodeURIComponent(deviceIdentifier)}` : ''
+      }`
     ),
 
   activateDevice: (payload: { shopId: string; deviceIdentifier: string; deviceName: string; platform: 'web' }) =>
@@ -207,4 +252,57 @@ export const subscriptionApi = {
       }
     ),
 };
+
+export async function syncCustomerSessionAndLicense(): Promise<{
+  ok: boolean;
+  entitlement?: SignedEntitlement;
+  blockedReason?: string;
+}> {
+  const token = localStorage.getItem(LS_ACCESS_TOKEN_KEY);
+  if (!token) return { ok: false };
+
+  try {
+    const [meRes, shopsRes] = await Promise.all([
+      subscriptionApi.getMe(),
+      subscriptionApi.getShops(),
+    ]);
+
+    if (meRes.user) {
+      localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(meRes.user));
+      if (meRes.user.accountStatus === 'suspended' || meRes.user.accountStatus === 'deleted') {
+        const msg = 'Your account has been suspended by administration.';
+        notifySessionBlocked(msg);
+        return { ok: false, blockedReason: msg };
+      }
+    }
+
+    const list = shopsRes.shops || [];
+    const savedShopId = localStorage.getItem(LS_ACTIVE_SHOP_KEY) || '';
+    const resolvedShopId =
+      list.find((s) => s.shop._id === savedShopId)?.shop._id || list[0]?.shop._id || '';
+
+    if (resolvedShopId) {
+      localStorage.setItem(LS_ACTIVE_SHOP_KEY, resolvedShopId);
+      const deviceId = getOrCreateWebDeviceId();
+      const entRes = await subscriptionApi.getShopEntitlement(resolvedShopId, deviceId);
+      if (entRes.publicKeyPem) {
+        localStorage.setItem(LS_PUBLIC_KEY, entRes.publicKeyPem);
+      }
+      if (entRes.entitlement) {
+        localStorage.setItem(LS_ENTITLEMENT_KEY, JSON.stringify(entRes.entitlement));
+      }
+      if (entRes.deviceDeactivated) {
+        localStorage.removeItem(LS_DEVICE_CRED_KEY);
+        const msg = 'This browser/device was deactivated by your administrator. Please sign in again to re-activate.';
+        notifySessionBlocked(msg);
+        return { ok: false, blockedReason: msg, entitlement: entRes.entitlement };
+      }
+      return { ok: true, entitlement: entRes.entitlement };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, blockedReason: err?.message };
+  }
+}
 

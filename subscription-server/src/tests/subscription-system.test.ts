@@ -596,3 +596,82 @@ test('5. Transient email backup validates recipients, handles unconfigured trans
   assert.equal(auditEntry.details?.salesCount, 1);
   assert.equal((auditEntry.details as any)?.sales, undefined);
 });
+
+test('6. Admin suspension immediately blocks customer JWT/refresh/license and device deactivation is reported in entitlement sync', async () => {
+  const email = `blocked_${Date.now()}@test.com`;
+  const reg = await api('POST', '/api/v1/auth/register', {
+    name: 'Blocked Test Owner',
+    email,
+    password: 'StrongPassword#2026',
+    shopName: 'Blocked Poultry',
+  });
+  assert.equal(reg.status, 201);
+  const custToken = reg.body.tokens.accessToken;
+  const custRefresh = reg.body.tokens.refreshToken;
+  const shopId = reg.body.initialShop.shop._id;
+  const userId = reg.body.user.id;
+
+  // Activate a device and verify entitlement reports it active
+  const devId = `dev_sync_${Date.now()}`;
+  const actDev = await api(
+    'POST',
+    '/api/v1/devices/activate',
+    { shopId, deviceIdentifier: devId, deviceName: 'Counter Phone', platform: 'android' },
+    { Authorization: `Bearer ${custToken}` }
+  );
+  assert.equal(actDev.status, 200);
+  const deviceRecordId = actDev.body.device.id || actDev.body.device._id;
+
+  const entActive = await api(
+    'GET',
+    `/api/v1/licenses/shop/${shopId}/entitlement?deviceIdentifier=${encodeURIComponent(devId)}`,
+    undefined,
+    { Authorization: `Bearer ${custToken}` }
+  );
+  assert.equal(entActive.status, 200);
+  assert.equal(entActive.body.deviceDeactivated, false);
+
+  // Admin logs in and deactivates the device
+  const adminLogin = await api('POST', '/api/v1/auth/login', {
+    email: env.bootstrapSuperAdminEmail,
+    password: env.bootstrapSuperAdminPassword,
+  });
+  const adminToken = adminLogin.body.tokens.accessToken;
+
+  const deactRes = await api(
+    'POST',
+    `/api/v1/admin/devices/${deviceRecordId}/deactivate`,
+    { reason: 'Lost counter phone' },
+    { Authorization: `Bearer ${adminToken}` }
+  );
+  assert.equal(deactRes.status, 200);
+
+  const entDeact = await api(
+    'GET',
+    `/api/v1/licenses/shop/${shopId}/entitlement?deviceIdentifier=${encodeURIComponent(devId)}`,
+    undefined,
+    { Authorization: `Bearer ${custToken}` }
+  );
+  assert.equal(entDeact.status, 200);
+  assert.equal(entDeact.body.deviceDeactivated, true);
+
+  // Admin suspends user -> /auth/me immediately returns 403 ACCOUNT_SUSPENDED and refresh fails
+  const suspendRes = await api(
+    'PATCH',
+    `/api/v1/admin/customers/${userId}/status`,
+    { accountStatus: 'suspended' },
+    { Authorization: `Bearer ${adminToken}` }
+  );
+  assert.equal(suspendRes.status, 200);
+
+  const meBlocked = await api('GET', '/api/v1/auth/me', undefined, {
+    Authorization: `Bearer ${custToken}`,
+  });
+  assert.equal(meBlocked.status, 403);
+  assert.equal(meBlocked.body.code, 'ACCOUNT_SUSPENDED');
+
+  const refreshBlocked = await api('POST', '/api/v1/auth/refresh', {
+    refreshToken: custRefresh,
+  });
+  assert.ok([401, 403].includes(refreshBlocked.status));
+});

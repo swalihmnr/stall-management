@@ -29,10 +29,11 @@ import {
 export const SETTING_KEY_FIRST_AUTH_DONE = 'first_launch_auth_done';
 
 interface Props {
+  blockedMessage?: string | null;
   onComplete: (shopNameFromAccount?: string) => void;
 }
 
-export function FirstLaunchAuthScreen({ onComplete }: Props) {
+export function FirstLaunchAuthScreen({ blockedMessage, onComplete }: Props) {
   const { colors, isDark } = useTheme();
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [name, setName] = useState('');
@@ -264,6 +265,19 @@ export function FirstLaunchAuthScreen({ onComplete }: Props) {
                   </TouchableOpacity>
                 </View>
 
+                {blockedMessage ? (
+                  <View
+                    style={[
+                      styles.errorBox,
+                      { backgroundColor: colors.dangerBg, borderColor: colors.danger },
+                    ]}
+                  >
+                    <Text style={[styles.errorText, { color: colors.dangerLight }]}>
+                      {blockedMessage}
+                    </Text>
+                  </View>
+                ) : null}
+
                 {errorMsg ? (
                   <View
                     style={[
@@ -398,6 +412,19 @@ export function FirstLaunchAuthScreen({ onComplete }: Props) {
                   >
                     {otpInfo}
                   </Text>
+                ) : null}
+
+                {blockedMessage ? (
+                  <View
+                    style={[
+                      styles.errorBox,
+                      { backgroundColor: colors.dangerBg, borderColor: colors.danger },
+                    ]}
+                  >
+                    <Text style={[styles.errorText, { color: colors.dangerLight }]}>
+                      {blockedMessage}
+                    </Text>
+                  </View>
                 ) : null}
 
                 {errorMsg ? (

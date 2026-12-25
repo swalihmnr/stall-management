@@ -15,10 +15,11 @@ export const LS_FIRST_AUTH_DONE_KEY = 'chicken_stall_first_auth_done';
 
 interface Props {
   theme: 'dark' | 'light';
+  blockedMessage?: string | null;
   onComplete: (shopNameFromAccount?: string) => void;
 }
 
-export function FirstLaunchAuth({ theme, onComplete }: Props) {
+export function FirstLaunchAuth({ theme, blockedMessage, onComplete }: Props) {
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [name, setName] = useState('');
   const [shopName, setShopName] = useState('');
@@ -223,6 +224,12 @@ export function FirstLaunchAuth({ theme, onComplete }: Props) {
                 </button>
               </div>
 
+              {blockedMessage && (
+                <div className="p-3 rounded-xl bg-red-600/15 border border-red-500/40 text-xs text-red-600 dark:text-red-300 font-semibold">
+                  {blockedMessage}
+                </div>
+              )}
+
               {errorMsg && (
                 <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium">
                   {errorMsg}
@@ -321,6 +328,12 @@ export function FirstLaunchAuth({ theme, onComplete }: Props) {
                   {otpInfo}
                 </p>
               )}
+              {blockedMessage && (
+                <div className="p-3 rounded-xl bg-red-600/15 border border-red-500/40 text-xs text-red-600 dark:text-red-300 font-semibold">
+                  {blockedMessage}
+                </div>
+              )}
+
               {errorMsg && (
                 <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
                   {errorMsg}

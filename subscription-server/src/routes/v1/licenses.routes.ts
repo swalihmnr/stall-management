@@ -10,7 +10,7 @@ import {
   SignedLicenseEntitlement,
 } from '../../services/licenseService.js';
 import { verifyDeviceCredential } from '../../services/deviceService.js';
-import { LicenseModel } from '../../models/index.js';
+import { DeviceModel, LicenseModel } from '../../models/index.js';
 
 const router = Router();
 
@@ -42,11 +42,24 @@ router.get(
   requireShopOwnership({ source: 'params', key: 'shopId' }),
   async (req: ShopScopedRequest, res: Response, next: NextFunction) => {
     try {
-      const result = await getFreshShopEntitlement(req.shop!._id.toString());
+      const shopId = req.shop!._id.toString();
+      const deviceIdentifier = req.query.deviceIdentifier
+        ? String(req.query.deviceIdentifier).trim()
+        : '';
+
+      const [result, deviceRecord] = await Promise.all([
+        getFreshShopEntitlement(shopId),
+        deviceIdentifier
+          ? DeviceModel.findOne({ shopId: req.shop!._id, deviceIdentifier }).lean()
+          : Promise.resolve(null),
+      ]);
+
       res.json({
         license: result.license,
         entitlement: result.entitlement,
         publicKeyPem: getSigningKeys().publicKeyPem,
+        deviceStatus: deviceRecord?.status || 'unregistered',
+        deviceDeactivated: Boolean(deviceRecord && deviceRecord.status === 'deactivated'),
       });
     } catch (err) {
       next(err);

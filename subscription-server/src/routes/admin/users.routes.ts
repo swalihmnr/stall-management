@@ -13,7 +13,7 @@ import { revokeAllUserSessions, sanitizeUser } from '../../services/authService.
 import { createOtpChallenge } from '../../services/emailService.js';
 import { logAuditEvent } from '../../services/auditService.js';
 import { cacheService } from '../../services/cacheService.js';
-import { UserModel, SubscriptionModel, PaymentModel } from '../../models/index.js';
+import { UserModel, SubscriptionModel, PaymentModel, LicenseModel } from '../../models/index.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 
 const router = Router();
@@ -101,7 +101,21 @@ router.patch(
       await user.save();
 
       if (req.body.status === 'suspended' || req.body.status === 'deleted') {
-        await revokeAllUserSessions(user._id.toString());
+        await Promise.all([
+          revokeAllUserSessions(user._id.toString()),
+          LicenseModel.updateMany(
+            { userId: user._id, status: { $ne: 'revoked' } },
+            { $set: { status: 'suspended' } }
+          ),
+        ]);
+      } else if (req.body.status === 'active') {
+        const activeSubs = await SubscriptionModel.find({ userId: user._id, status: 'active' }).select('shopId');
+        for (const sub of activeSubs) {
+          await LicenseModel.updateMany(
+            { shopId: sub.shopId, status: 'suspended' },
+            { $set: { status: 'active' } }
+          );
+        }
       }
 
       await logAuditEvent({

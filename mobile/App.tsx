@@ -21,7 +21,14 @@ import { getTodaySales } from './src/database/saleRepo';
 import { computeBirdEstimates } from '../shared/src/calculations';
 import { DailySalesBriefingModal } from './src/components/DailySalesBriefingModal';
 import { FirstLaunchAuthScreen } from './src/components/FirstLaunchAuthScreen';
-import { getSecureItem, SECURE_KEY_ACCESS_TOKEN } from './src/services/subscriptionApi';
+import {
+  getSecureItem,
+  notifyMobileSessionBlocked,
+  SECURE_KEY_ACCESS_TOKEN,
+  SETTING_KEY_BLOCKED_REASON,
+  subscribeMobileSessionBlocked,
+  syncMobileSessionAndLicense,
+} from './src/services/subscriptionApi';
 import { maybeRunMobileAutoEmailBackup } from './src/services/autoEmailBackup';
 
 import { DashboardScreen } from './src/screens/DashboardScreen';
@@ -40,6 +47,8 @@ function AppInner() {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [isDbReady, setIsDbReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [licenseAlert, setLicenseAlert] = useState<string | null>(null);
   const [syncState, setSyncState] = useState<SyncState>(syncService.getState());
   const [shopName, setShopName] = useState('Chicken Stall');
   const [shopLogo, setShopLogo] = useState('🐓');
@@ -97,8 +106,12 @@ function AppInner() {
     async function init() {
       try {
         await runMigrations();
-        const existingToken = await getSecureItem(SECURE_KEY_ACCESS_TOKEN);
+        const [existingToken, savedBlocked] = await Promise.all([
+          getSecureItem(SECURE_KEY_ACCESS_TOKEN),
+          getSetting(SETTING_KEY_BLOCKED_REASON, ''),
+        ]);
         const hasSession = Boolean(existingToken);
+        setBlockedReason(savedBlocked || null);
         setIsAuthenticated(hasSession);
         setIsDbReady(true);
         await syncService.refreshPendingCount();
@@ -112,17 +125,44 @@ function AppInner() {
     init();
 
     const unsub = syncService.subscribe((s) => setSyncState(s));
-    return () => unsub();
+    const unsubBlock = subscribeMobileSessionBlocked((reason) => {
+      if (reason) {
+        setBlockedReason(reason);
+        setIsAuthenticated(false);
+      } else {
+        setBlockedReason(null);
+      }
+    });
+    return () => {
+      unsub();
+      unsubBlock();
+    };
   }, [loadStallMetaAndCheckBriefing]);
 
   useEffect(() => {
     if (!isDbReady || !isAuthenticated) return;
+    const runLicenseSync = async () => {
+      const res = await syncMobileSessionAndLicense();
+      const st = res.entitlement?.status;
+      if (st === 'suspended' || st === 'revoked') {
+        setLicenseAlert(
+          st === 'revoked'
+            ? 'Your shop license was revoked by administration.'
+            : 'Your shop subscription is currently suspended by administration.'
+        );
+      } else {
+        setLicenseAlert(null);
+      }
+    };
+    runLicenseSync().catch(() => {});
     maybeRunMobileAutoEmailBackup(true).catch(() => {});
     const interval = setInterval(() => {
+      runLicenseSync().catch(() => {});
       maybeRunMobileAutoEmailBackup(true).catch(() => {});
-    }, 60000);
+    }, 45000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
+        runLicenseSync().catch(() => {});
         maybeRunMobileAutoEmailBackup(true).catch(() => {});
       }
     });
@@ -130,7 +170,7 @@ function AppInner() {
       clearInterval(interval);
       sub.remove();
     };
-  }, [isDbReady, isAuthenticated]);
+  }, [isDbReady, isAuthenticated, activeTab]);
 
   const handleConfirmRateFromBriefing = async (rate: number, goToSales: boolean) => {
     try {
@@ -182,7 +222,10 @@ function AppInner() {
   if (!isAuthenticated) {
     return (
       <FirstLaunchAuthScreen
+        blockedMessage={blockedReason}
         onComplete={async () => {
+          await notifyMobileSessionBlocked(null);
+          setBlockedReason(null);
           setIsAuthenticated(true);
           await loadStallMetaAndCheckBriefing();
         }}
@@ -305,6 +348,28 @@ function AppInner() {
           </View>
         </View>
       </View>
+
+      {/* Admin Suspension / Revocation Banner */}
+      {licenseAlert ? (
+        <TouchableOpacity
+          onPress={() => setActiveTab('subscription')}
+          style={{
+            backgroundColor: '#dc2626',
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', flex: 1 }}>
+            {licenseAlert}
+          </Text>
+          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900', marginLeft: 8 }}>
+            View →
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
       {/* Active Screen View (iOS keyboard avoidance + Android resize) */}
       <KeyboardAvoidingView

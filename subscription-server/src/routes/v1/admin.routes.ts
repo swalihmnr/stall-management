@@ -31,6 +31,8 @@ import { revokeLicense, reinstateLicense } from '../../services/licenseService.j
 import { deactivateDevice } from '../../services/deviceService.js';
 import { logAuditEvent } from '../../services/auditService.js';
 import { listAllPlansAdmin } from '../../services/planService.js';
+import { revokeAllUserSessions } from '../../services/authService.js';
+import { cacheService } from '../../services/cacheService.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 
 const router = Router();
@@ -146,6 +148,25 @@ router.patch(
 
       user.accountStatus = req.body.accountStatus;
       await user.save();
+
+      if (req.body.accountStatus === 'suspended') {
+        await Promise.all([
+          revokeAllUserSessions(user._id.toString()),
+          LicenseModel.updateMany(
+            { userId: user._id, status: { $ne: 'revoked' } },
+            { $set: { status: 'suspended' } }
+          ),
+        ]);
+      } else if (req.body.accountStatus === 'active') {
+        const activeSubs = await SubscriptionModel.find({ userId: user._id, status: 'active' }).select('shopId');
+        for (const sub of activeSubs) {
+          await LicenseModel.updateMany(
+            { shopId: sub.shopId, status: 'suspended' },
+            { $set: { status: 'active' } }
+          );
+        }
+      }
+      await cacheService.invalidateUserCache(user._id.toString());
 
       await logAuditEvent({
         actorId: req.user!._id,

@@ -13,6 +13,34 @@ export const SETTING_KEY_ENTITLEMENT = 'saas_cached_entitlement';
 export const SETTING_KEY_CUSTOMER_INFO = 'customer_account_info';
 export const SETTING_KEY_ACTIVE_SHOP_ID = 'saas_active_shop_id';
 export const SETTING_KEY_DEVICE_ID = 'saas_device_id';
+export const SETTING_KEY_BLOCKED_REASON = 'saas_account_blocked_reason';
+
+type MobileBlockedListener = (reason: string | null) => void;
+const mobileBlockedListeners = new Set<MobileBlockedListener>();
+
+export function subscribeMobileSessionBlocked(listener: MobileBlockedListener): () => void {
+  mobileBlockedListeners.add(listener);
+  return () => mobileBlockedListeners.delete(listener);
+}
+
+export async function notifyMobileSessionBlocked(reason: string | null): Promise<void> {
+  try {
+    if (reason) {
+      await Promise.all([
+        setSetting(SETTING_KEY_BLOCKED_REASON, reason),
+        deleteSecureItem(SECURE_KEY_ACCESS_TOKEN),
+        deleteSecureItem(SECURE_KEY_REFRESH_TOKEN),
+      ]);
+    } else {
+      await setSetting(SETTING_KEY_BLOCKED_REASON, '');
+    }
+  } catch {}
+  mobileBlockedListeners.forEach((fn) => {
+    try {
+      fn(reason);
+    } catch {}
+  });
+}
 
 export async function getOrCreateMobileDeviceId(): Promise<string> {
   let id = await getSetting(SETTING_KEY_DEVICE_ID, '');
@@ -121,6 +149,14 @@ export async function mobileV1Fetch<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const code = data?.code;
+    if (code === 'ACCOUNT_SUSPENDED' || code === 'ACCOUNT_NOT_FOUND') {
+      await notifyMobileSessionBlocked(
+        data?.error || 'Your account has been suspended or deactivated by administration.'
+      );
+    } else if (requireAuth && res.status === 401) {
+      await notifyMobileSessionBlocked('Your session expired or was revoked. Please sign in again.');
+    }
     throw new Error(data?.error || `Server error (${res.status})`);
   }
   return data as T;
@@ -183,9 +219,17 @@ export const mobileSubscriptionApi = {
   createShop: (payload: { name: string; address?: { city?: string } }) =>
     mobileV1Fetch<{ shop: ShopProfile }>('/shops', { method: 'POST', body: JSON.stringify(payload) }),
 
-  getShopEntitlement: (shopId: string) =>
-    mobileV1Fetch<{ license: any; entitlement: SignedEntitlement; publicKeyPem: string }>(
-      `/licenses/shop/${shopId}/entitlement`
+  getShopEntitlement: (shopId: string, deviceIdentifier?: string) =>
+    mobileV1Fetch<{
+      license: any;
+      entitlement: SignedEntitlement;
+      publicKeyPem: string;
+      deviceStatus?: string;
+      deviceDeactivated?: boolean;
+    }>(
+      `/licenses/shop/${shopId}/entitlement${
+        deviceIdentifier ? `?deviceIdentifier=${encodeURIComponent(deviceIdentifier)}` : ''
+      }`
     ),
 
   activateDevice: (payload: {
@@ -241,4 +285,57 @@ export const mobileSubscriptionApi = {
       }
     ),
 };
+
+export async function syncMobileSessionAndLicense(): Promise<{
+  ok: boolean;
+  entitlement?: SignedEntitlement;
+  blockedReason?: string;
+}> {
+  const token = await getSecureItem(SECURE_KEY_ACCESS_TOKEN);
+  if (!token) return { ok: false };
+
+  try {
+    const [meRes, shopsRes] = await Promise.all([
+      mobileSubscriptionApi.getMe(),
+      mobileSubscriptionApi.getShops(),
+    ]);
+
+    if (meRes.user) {
+      await setSetting(SETTING_KEY_CUSTOMER_INFO, JSON.stringify(meRes.user));
+      if (meRes.user.accountStatus === 'suspended' || meRes.user.accountStatus === 'deleted') {
+        const msg = 'Your account has been suspended by administration.';
+        await notifyMobileSessionBlocked(msg);
+        return { ok: false, blockedReason: msg };
+      }
+    }
+
+    const list = shopsRes.shops || [];
+    const savedShopId = await getSetting(SETTING_KEY_ACTIVE_SHOP_ID, '');
+    const resolvedShopId =
+      list.find((s) => s.shop._id === savedShopId)?.shop._id || list[0]?.shop._id || '';
+
+    if (resolvedShopId) {
+      await setSetting(SETTING_KEY_ACTIVE_SHOP_ID, resolvedShopId);
+      const deviceId = await getOrCreateMobileDeviceId();
+      const entRes = await mobileSubscriptionApi.getShopEntitlement(resolvedShopId, deviceId);
+      if (entRes.publicKeyPem) {
+        await setSecureItem(SECURE_KEY_PUBLIC_KEY, entRes.publicKeyPem);
+      }
+      if (entRes.entitlement) {
+        await setSetting(SETTING_KEY_ENTITLEMENT, JSON.stringify(entRes.entitlement));
+      }
+      if (entRes.deviceDeactivated) {
+        await deleteSecureItem(SECURE_KEY_DEVICE_CRED);
+        const msg = 'This device was deactivated by your administrator. Please sign in again to re-activate.';
+        await notifyMobileSessionBlocked(msg);
+        return { ok: false, blockedReason: msg, entitlement: entRes.entitlement };
+      }
+      return { ok: true, entitlement: entRes.entitlement };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, blockedReason: err?.message };
+  }
+}
 

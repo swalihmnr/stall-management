@@ -150,7 +150,8 @@ export async function issueShopLicense(params: {
   const [user, shop] = await Promise.all([UserModel.findById(uid), ShopModel.findById(sid)]);
 
   let entStatus: SignedLicenseEntitlement['status'] = 'active';
-  if (license.status === 'revoked') entStatus = 'revoked';
+  if (user?.accountStatus === 'suspended' || user?.accountStatus === 'deleted') entStatus = 'suspended';
+  else if (license.status === 'revoked') entStatus = 'revoked';
   else if (license.status === 'suspended') entStatus = 'suspended';
   else if (license.status === 'expired') entStatus = 'expired';
   else if (params.subscription.status === 'past_due') entStatus = 'grace_period';
