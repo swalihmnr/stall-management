@@ -6,11 +6,13 @@ import { authenticateJwt, AuthenticatedRequest } from '../../middleware/auth.js'
 import {
   registerUser,
   loginUser,
+  authenticateWithGoogle,
   rotateRefreshToken,
   revokeRefreshToken,
   revokeAllUserSessions,
   sanitizeUser,
 } from '../../services/authService.js';
+import { env } from '../../config/env.js';
 import { requestEmailOtp, confirmEmailOtp } from '../../services/emailService.js';
 
 const router = Router();
@@ -35,6 +37,37 @@ const refreshSchema = z.object({
 
 const confirmOtpSchema = z.object({
   otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+});
+
+const googleAuthSchema = z
+  .object({
+    idToken: z.string().trim().min(20).optional(),
+    accessToken: z.string().trim().min(20).optional(),
+    shopName: z.string().trim().min(2).max(150).optional(),
+    deviceIdentifier: z.string().trim().max(160).optional(),
+  })
+  .refine((d) => Boolean(d.idToken || d.accessToken), {
+    message: 'Google idToken or accessToken is required',
+  });
+
+router.get('/providers', (_req: Request, res: Response) => {
+  res.json({
+    googleEnabled: env.googleClientIds.length > 0,
+    googleWebClientId: env.googleWebClientId || null,
+  });
+});
+
+router.post('/google', authLimiter, validateBody(googleAuthSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await authenticateWithGoogle({
+      ...req.body,
+      userAgent: req.headers['user-agent'] || '',
+      ipAddress: req.ip || '',
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/register', authLimiter, validateBody(registerSchema), async (req: Request, res: Response, next: NextFunction) => {

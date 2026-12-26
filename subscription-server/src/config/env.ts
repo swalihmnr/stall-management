@@ -29,6 +29,8 @@ export interface EnvConfig {
   smtpFrom: string;
   googleScriptUrl: string;
   googleScriptSecret: string;
+  googleWebClientId: string;
+  googleClientIds: string[];
   frontendUrl: string;
   adminUrl: string;
   redisUrl: string;
@@ -84,6 +86,28 @@ export const env: EnvConfig = {
   },
   get googleScriptSecret() {
     return (process.env.GOOGLE_SCRIPT_SECRET || '').trim();
+  },
+  get googleWebClientId() {
+    return (process.env.GOOGLE_WEB_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || '').trim();
+  },
+  get googleClientIds() {
+    const raw = [
+      process.env.GOOGLE_CLIENT_IDS || '',
+      process.env.GOOGLE_CLIENT_ID || '',
+      process.env.GOOGLE_WEB_CLIENT_ID || '',
+      process.env.GOOGLE_ANDROID_CLIENT_ID || '',
+      process.env.GOOGLE_IOS_CLIENT_ID || '',
+    ]
+      .filter(Boolean)
+      .join(',');
+    return Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
   },
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   adminUrl: process.env.ADMIN_URL || 'http://localhost:5173/?admin=1',

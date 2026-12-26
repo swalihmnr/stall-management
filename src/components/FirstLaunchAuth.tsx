@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Lock, Store, Mail, User, Phone, Loader2, ArrowRight, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import {
   subscriptionApi,
   getOrCreateWebDeviceId,
@@ -127,6 +128,25 @@ export function FirstLaunchAuth({ theme, blockedMessage, onComplete }: Props) {
     } catch (err: any) {
       const raw = err?.message || 'Unable to connect to authentication server.';
       setErrorMsg(raw);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleSuccess = async (data: any) => {
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      localStorage.setItem(LS_ACCESS_TOKEN_KEY, data.tokens.accessToken);
+      localStorage.setItem(LS_REFRESH_TOKEN_KEY, data.tokens.refreshToken);
+      localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(data.user));
+      localStorage.setItem(LS_FIRST_AUTH_DONE_KEY, '1');
+      const resolvedShop = await syncInitialShopAndLicense(
+        data.initialShop?.shop?.name || shopName.trim() || undefined
+      );
+      onComplete(resolvedShop);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Google Sign-In failed.');
     } finally {
       setLoading(false);
     }
@@ -316,6 +336,13 @@ export function FirstLaunchAuth({ theme, blockedMessage, onComplete }: Props) {
                   )}
                 </button>
               </form>
+
+              <GoogleSignInButton
+                shopName={shopName}
+                onSuccess={handleGoogleSuccess}
+                onError={(msg) => setErrorMsg(msg)}
+                disabled={loading}
+              />
             </>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-3 text-xs">

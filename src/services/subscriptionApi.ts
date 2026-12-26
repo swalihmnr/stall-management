@@ -175,6 +175,12 @@ export const subscriptionApi = {
   login: (payload: { email: string; password: string; deviceIdentifier?: string }) =>
     v1Fetch<any>('/auth/login', { method: 'POST', body: JSON.stringify(payload) }, false),
 
+  getAuthProviders: () =>
+    v1Fetch<{ googleEnabled: boolean; googleWebClientId: string | null }>('/auth/providers', { method: 'GET' }, false),
+
+  loginWithGoogle: (payload: { idToken?: string; accessToken?: string; shopName?: string; deviceIdentifier?: string }) =>
+    v1Fetch<any>('/auth/google', { method: 'POST', body: JSON.stringify(payload) }, false),
+
   logout: () => {
     const refreshToken = localStorage.getItem(LS_REFRESH_TOKEN_KEY);
     return v1Fetch('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }, false).catch(() => {});

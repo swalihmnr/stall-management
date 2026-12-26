@@ -20,6 +20,7 @@ import {
 import { SignedEntitlement, ShopDeviceInfo } from '../../shared/src/types';
 import { evaluateOfflineEntitlement } from '../../shared/src/entitlements';
 import { AppDialog, DialogType } from '../components/AppDialog';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import {
   subscriptionApi,
   ApiPlan,
@@ -888,6 +889,34 @@ export function Subscription({ onSignedOut }: Props) {
                 <span>{authMode === 'login' ? 'Sign In' : 'Create Account & Shop'}</span>
               </button>
             </form>
+
+            <GoogleSignInButton
+              shopName={authShopName}
+              disabled={isAuthSubmitting}
+              onError={(msg) =>
+                setDialog({
+                  visible: true,
+                  type: 'error',
+                  title: 'Google Sign-In Error',
+                  message: msg,
+                  confirmLabel: 'OK',
+                  onConfirm: closeDialog,
+                })
+              }
+              onSuccess={async (data) => {
+                localStorage.setItem(LS_ACCESS_TOKEN_KEY, data.tokens.accessToken);
+                localStorage.setItem(LS_REFRESH_TOKEN_KEY, data.tokens.refreshToken);
+                localStorage.setItem(LS_CUSTOMER_INFO_KEY, JSON.stringify(data.user));
+                setCustomerToken(data.tokens.accessToken);
+                setCustomerInfo(data.user);
+                setShowAuthModal(false);
+                await loadSubscriptionData();
+                if (pendingPlan) {
+                  setSelectedPlan(pendingPlan);
+                  setPendingPlan(null);
+                }
+              }}
+            />
           </div>
         </div>
       )}

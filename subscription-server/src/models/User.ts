@@ -9,12 +9,15 @@ export type UserRole =
   | 'finance_manager';
 export type AccountStatus = 'active' | 'suspended' | 'pending' | 'deleted';
 export type VerificationStatus = 'unverified' | 'verified';
+export type AuthProvider = 'local' | 'google' | 'both';
 
 export interface IUser extends Document {
   name: string;
   email: string;
   phone: string;
   passwordHash: string;
+  authProvider: AuthProvider;
+  googleSub?: string | null;
   role: UserRole;
   permissions: string[];
   accountStatus: AccountStatus;
@@ -33,7 +36,9 @@ const UserSchema = new Schema<IUser>(
     name: { type: String, required: true, trim: true, maxlength: 120 },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 255 },
     phone: { type: String, default: '', trim: true, maxlength: 32 },
-    passwordHash: { type: String, required: true },
+    passwordHash: { type: String, default: '' },
+    authProvider: { type: String, enum: ['local', 'google', 'both'], default: 'local' },
+    googleSub: { type: String },
     role: {
       type: String,
       enum: ['customer', 'admin', 'super_admin', 'support_staff', 'support_admin', 'finance_manager'],
@@ -64,6 +69,10 @@ const UserSchema = new Schema<IUser>(
 
 UserSchema.index({ createdAt: -1, _id: -1 });
 UserSchema.index({ role: 1, accountStatus: 1, verificationStatus: 1 });
+UserSchema.index(
+  { googleSub: 1 },
+  { unique: true, partialFilterExpression: { googleSub: { $type: 'string' } } }
+);
 
 export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', UserSchema);
 

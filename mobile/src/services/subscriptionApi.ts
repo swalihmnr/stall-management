@@ -199,6 +199,20 @@ export const mobileSubscriptionApi = {
   login: (payload: { email: string; password: string; deviceIdentifier?: string }) =>
     mobileV1Fetch<any>('/auth/login', { method: 'POST', body: JSON.stringify(payload) }, false),
 
+  getAuthProviders: () =>
+    mobileV1Fetch<{ googleEnabled: boolean; googleWebClientId: string | null }>(
+      '/auth/providers',
+      { method: 'GET' },
+      false
+    ),
+
+  loginWithGoogle: (payload: {
+    idToken?: string;
+    accessToken?: string;
+    shopName?: string;
+    deviceIdentifier?: string;
+  }) => mobileV1Fetch<any>('/auth/google', { method: 'POST', body: JSON.stringify(payload) }, false),
+
   logout: async () => {
     const refreshToken = await getSecureItem(SECURE_KEY_REFRESH_TOKEN);
     await mobileV1Fetch('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }, false).catch(() => {});

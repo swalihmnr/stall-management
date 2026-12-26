@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../theme';
+import { MobileGoogleButton } from './MobileGoogleButton';
 import { saveAppSettings, setSetting } from '../database/settingsRepo';
 import {
   mobileSubscriptionApi,
@@ -147,6 +148,27 @@ export function FirstLaunchAuthScreen({ blockedMessage, onComplete }: Props) {
       onComplete(resolvedShop);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to connect to authentication server.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleSuccess = async (data: any) => {
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      await Promise.all([
+        setSecureItem(SECURE_KEY_ACCESS_TOKEN, data.tokens.accessToken),
+        setSecureItem(SECURE_KEY_REFRESH_TOKEN, data.tokens.refreshToken),
+        setSetting(SETTING_KEY_CUSTOMER_INFO, JSON.stringify(data.user)),
+        setSetting(SETTING_KEY_FIRST_AUTH_DONE, 'true'),
+      ]);
+      const resolvedShop = await syncInitialShopAndLicense(
+        data.initialShop?.shop?.name || shopName.trim() || undefined
+      );
+      onComplete(resolvedShop);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Google Sign-In failed.');
     } finally {
       setLoading(false);
     }
@@ -389,6 +411,13 @@ export function FirstLaunchAuthScreen({ blockedMessage, onComplete }: Props) {
                     </>
                   )}
                 </TouchableOpacity>
+
+                <MobileGoogleButton
+                  shopName={shopName}
+                  onSuccess={handleGoogleSuccess}
+                  onError={(msg) => setErrorMsg(msg)}
+                  disabled={loading}
+                />
               </>
             ) : (
               <>

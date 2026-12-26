@@ -17,6 +17,7 @@ import { getSubscriptionApiUrl } from '../services/apiConfig';
 import { evaluateOfflineEntitlement } from '../../../shared/src/entitlements';
 import { SignedEntitlement, ShopDeviceInfo } from '../../../shared/src/types';
 import { AppDialog, DialogType } from '../components/AppDialog';
+import { MobileGoogleButton } from '../components/MobileGoogleButton';
 import {
   mobileSubscriptionApi,
   MobilePlan,
@@ -870,6 +871,36 @@ export function SubscriptionScreen({ onNavigateTab, onSignedOut }: Props) {
             <TouchableOpacity style={[styles.submitAuthBtn, { backgroundColor: colors.primary }]} onPress={handleAuthSubmit} disabled={isAuthSubmitting}>
               {isAuthSubmitting ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.submitAuthBtnText}>{authMode === 'login' ? 'Sign In' : 'Create Account & Shop'}</Text>}
             </TouchableOpacity>
+            <MobileGoogleButton
+              shopName={authShopName}
+              disabled={isAuthSubmitting}
+              onError={(msg) =>
+                setDialog({
+                  visible: true,
+                  type: 'error',
+                  title: 'Google Sign-In Error',
+                  message: msg,
+                  confirmLabel: 'OK',
+                  onConfirm: closeDialog,
+                })
+              }
+              onSuccess={async (data) => {
+                await Promise.all([
+                  setSecureItem(SECURE_KEY_ACCESS_TOKEN, data.tokens.accessToken),
+                  setSecureItem(SECURE_KEY_REFRESH_TOKEN, data.tokens.refreshToken),
+                  setSetting(SETTING_KEY_CUSTOMER_INFO, JSON.stringify(data.user)),
+                ]);
+                setHasSession(true);
+                setCustomerInfo(data.user);
+                setShowAuthModal(false);
+                await loadData();
+                if (pendingPlan) {
+                  setSelectedPlan(pendingPlan);
+                  setPaymentStep('plan_select');
+                  setPendingPlan(null);
+                }
+              }}
+            />
           </View>
         </View>
       </Modal>

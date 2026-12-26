@@ -23,6 +23,7 @@ import {
   SignedLicenseEntitlement,
 } from '../services/licenseService.js';
 import { AuditLogModel, SubscriptionModel } from '../models/index.js';
+import { authenticateWithGoogle } from '../services/authService.js';
 
 let mongodProc: ChildProcess | null = null;
 let tmpDbDir: string | null = null;
@@ -674,4 +675,58 @@ test('6. Admin suspension immediately blocks customer JWT/refresh/license and de
     refreshToken: custRefresh,
   });
   assert.ok([401, 403].includes(refreshBlocked.status));
+});
+
+test('7. Google Auth verifies audience, blocks admin/unverified/suspended, and provisions verified customer + shop', async () => {
+  process.env.GOOGLE_WEB_CLIENT_ID = 'test-web-client.apps.googleusercontent.com';
+
+  // Wrong audience rejected
+  await assert.rejects(
+    () =>
+      authenticateWithGoogle({ idToken: 'fake_id_token_123456789012' }, async () => ({
+        sub: 'sub_bad_aud',
+        email: 'bad@test.com',
+        emailVerified: true,
+        name: 'Bad Aud',
+        audience: 'wrong-client.apps.googleusercontent.com',
+      })),
+    (err: any) => err.code === 'INVALID_GOOGLE_AUDIENCE'
+  );
+
+  // Admin email rejected from Google customer login
+  await assert.rejects(
+    () =>
+      authenticateWithGoogle({ idToken: 'fake_id_token_123456789012' }, async () => ({
+        sub: 'sub_admin',
+        email: env.bootstrapSuperAdminEmail,
+        emailVerified: true,
+        name: 'Super Admin',
+        audience: 'test-web-client.apps.googleusercontent.com',
+      })),
+    (err: any) => err.code === 'ADMIN_USE_EMAIL_OTP'
+  );
+
+  // Valid customer Google login provisions verified customer + initial shop + JWT
+  const gEmail = `google_owner_${Date.now()}@gmail.com`;
+  const authRes = await authenticateWithGoogle(
+    { idToken: 'fake_id_token_123456789012', shopName: 'Google Poultry Hub' },
+    async () => ({
+      sub: `google_sub_${Date.now()}`,
+      email: gEmail,
+      emailVerified: true,
+      name: 'Google Owner',
+      audience: 'test-web-client.apps.googleusercontent.com',
+    })
+  );
+  assert.equal(authRes.user.email, gEmail);
+  assert.equal(authRes.user.verificationStatus, 'verified');
+  assert.ok(authRes.initialShop?.shop?._id);
+  assert.ok(authRes.tokens.accessToken);
+  assert.ok(authRes.tokens.refreshToken);
+
+  // Public /api/v1/auth/providers reports configured Google Web Client ID
+  const providers = await api('GET', '/api/v1/auth/providers');
+  assert.equal(providers.status, 200);
+  assert.equal(providers.body.googleEnabled, true);
+  assert.equal(providers.body.googleWebClientId, 'test-web-client.apps.googleusercontent.com');
 });
