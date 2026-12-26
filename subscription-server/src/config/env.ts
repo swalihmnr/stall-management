@@ -30,6 +30,7 @@ export interface EnvConfig {
   googleScriptUrl: string;
   googleScriptSecret: string;
   googleWebClientId: string;
+  googleAndroidClientId: string;
   googleClientIds: string[];
   frontendUrl: string;
   adminUrl: string;
@@ -89,6 +90,9 @@ export const env: EnvConfig = {
   },
   get googleWebClientId() {
     return (process.env.GOOGLE_WEB_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || '').trim();
+  },
+  get googleAndroidClientId() {
+    return (process.env.GOOGLE_ANDROID_CLIENT_ID || '').trim();
   },
   get googleClientIds() {
     const raw = [

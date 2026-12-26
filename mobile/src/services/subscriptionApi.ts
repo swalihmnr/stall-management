@@ -200,7 +200,11 @@ export const mobileSubscriptionApi = {
     mobileV1Fetch<any>('/auth/login', { method: 'POST', body: JSON.stringify(payload) }, false),
 
   getAuthProviders: () =>
-    mobileV1Fetch<{ googleEnabled: boolean; googleWebClientId: string | null }>(
+    mobileV1Fetch<{
+      googleEnabled: boolean;
+      googleWebClientId: string | null;
+      googleAndroidClientId: string | null;
+    }>(
       '/auth/providers',
       { method: 'GET' },
       false

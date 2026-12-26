@@ -54,6 +54,7 @@ router.get('/providers', (_req: Request, res: Response) => {
   res.json({
     googleEnabled: env.googleClientIds.length > 0,
     googleWebClientId: env.googleWebClientId || null,
+    googleAndroidClientId: env.googleAndroidClientId || null,
   });
 });
 

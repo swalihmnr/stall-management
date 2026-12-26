@@ -115,24 +115,30 @@ export function MobileGoogleButton(props: Props) {
   const [webClientId, setWebClientId] = useState<string>(() =>
     String(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '').trim()
   );
-  const androidClientId = String(process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '').trim();
+  const [androidClientId, setAndroidClientId] = useState<string>(() =>
+    String(process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '').trim()
+  );
   const iosClientId = String(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '').trim();
 
   useEffect(() => {
-    if (webClientId) return;
+    if (webClientId && androidClientId) return;
     let active = true;
     mobileSubscriptionApi
       .getAuthProviders()
       .then((res) => {
-        if (active && res?.googleWebClientId) {
+        if (!active || !res) return;
+        if (!webClientId && res.googleWebClientId) {
           setWebClientId(res.googleWebClientId);
+        }
+        if (!androidClientId && res.googleAndroidClientId) {
+          setAndroidClientId(res.googleAndroidClientId);
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [webClientId]);
+  }, [webClientId, androidClientId]);
 
   if (!webClientId && !androidClientId && !iosClientId) {
     return null;
